@@ -1,0 +1,36 @@
+[package]
+name = "envmonitor"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+# staticlib for the firmware and the benchmark, rlib for the tests in tests/
+crate-type = ["staticlib", "rlib"]
+bench = false
+doctest = false
+
+[dependencies]
+critical-section = { version = "1.2", features = ["restore-state-u32"] }
+dht-sensor = "0.3"
+embassy-executor = "0.10"
+embassy-futures = "0.1"
+embassy-sync = "0.8"
+embassy-time = "0.5"
+embassy-time-driver = "0.2"
+embassy-time-queue-utils = "0.3"
+embedded-graphics = "0.8"
+embedded-hal = "1"
+heapless = "0.9"
+ssd1306 = "0.10"
+
+[build-dependencies]
+cc = "1"
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1

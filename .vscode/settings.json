@@ -1,0 +1,11 @@
+{
+    // rust-toolchain.toml selects the `esp` toolchain for the firmware build.
+    // For editor analysis, stable Rust on the host is enough (the crate is
+    // plain no_std) and works even before the `esp` toolchain is installed.
+    "rust-analyzer.server.extraEnv": {
+        "RUSTUP_TOOLCHAIN": "stable"
+    },
+    "rust-analyzer.cargo.extraEnv": {
+        "RUSTUP_TOOLCHAIN": "stable"
+    }
+}
