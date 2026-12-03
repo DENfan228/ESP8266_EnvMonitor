@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::ffi::CString;
 use std::sync::{Mutex, MutexGuard};
 
-use crate::ffi::{DnsFoundFn, TcpConnectedFn, TcpErrFn, TcpRecvFn, WifiEventHandler};
+use crate::platform::ffi::{DnsFoundFn, TcpConnectedFn, TcpErrFn, TcpRecvFn, WifiEventHandler};
 
 /// Timing and current-draw model of a NodeMCU v2 with a DHT22 and two SSD1306
 /// OLEDs. Estimates from datasheets and typical published measurements, not

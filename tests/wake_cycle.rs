@@ -4,8 +4,9 @@
 mod common;
 
 use common::*;
-use envmonitor::devices::Display;
-use envmonitor::{SLEEP_US, WifiCache};
+use envmonitor::drivers::Display;
+use envmonitor::app::wifi_cache::WifiCache;
+use envmonitor::config::SLEEP_US;
 
 fn cached_channel() -> Option<u8> {
     WifiCache::load().map(|cache| cache.channel)

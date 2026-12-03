@@ -20,8 +20,8 @@ use std::sync::Mutex;
 pub use frame::Frame;
 pub use world::Model;
 
-use crate::devices::{Display, Font, draw_text};
-use crate::ffi::{EVENT_STAMODE_CONNECTED, EVENT_STAMODE_GOT_IP, EventInfo, StaModeConnected, SystemEvent, WifiEventHandler};
+use crate::drivers::display::{Display, Font, draw_text};
+use crate::platform::ffi::{EVENT_STAMODE_CONNECTED, EVENT_STAMODE_GOT_IP, EventInfo, StaModeConnected, SystemEvent, WifiEventHandler};
 use world::{Event, RTC_USER_OFFSET};
 
 /// Fires a due event: calls the firmware's callback for it.

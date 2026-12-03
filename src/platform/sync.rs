@@ -1,46 +1,12 @@
-//! Platform pieces under Embassy and the `critical-section` crate: the time
-//! driver (on the Arduino core's `micros64()`), interrupt masking, and the
-//! atomic helpers LLVM expects on the ESP8266.
-
-use core::{cell::RefCell, task::Waker};
-
-use critical_section::Mutex;
-use embassy_time_driver::Driver;
-use embassy_time_queue_utils::Queue;
-
-use crate::ffi;
-
-embassy_time_driver::time_driver_impl!(static DRIVER: TimeDriver = TimeDriver {
-    queue: Mutex::new(RefCell::new(Queue::new())),
-});
-
-/// Wakes expired timers and returns the next deadline (u64::MAX if none).
-pub(crate) fn next_expiration(now: u64) -> u64 {
-    critical_section::with(|cs| DRIVER.queue.borrow_ref_mut(cs).next_expiration(now))
-}
-
-struct TimeDriver {
-    queue: Mutex<RefCell<Queue>>,
-}
-
-impl Driver for TimeDriver {
-    fn now(&self) -> u64 {
-        unsafe { ffi::micros64() }
-    }
-
-    fn schedule_wake(&self, at: u64, waker: &Waker) {
-        critical_section::with(|cs| {
-            self.queue.borrow_ref_mut(cs).schedule_wake(at, waker);
-        });
-    }
-}
+//! Synchronization primitives the ESP8266 lacks in hardware: interrupt-masking
+//! critical sections and the atomic load/store helpers LLVM calls.
 
 /// The lx106 core has no compare-and-swap, so the target spec disables CAS and
 /// Embassy falls back to critical sections, implemented here by raising the
 /// interrupt level to 15 (what the Arduino core's `xt_rsil(15)` does). On the
 /// host, the `critical-section` crate's `std` implementation is used instead.
 #[cfg(target_os = "none")]
-mod interrupts {
+mod critical_section_impl {
     use critical_section::RawRestoreState;
 
     struct InterruptCriticalSection;

@@ -9,7 +9,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer};
 
-use crate::ffi;
+use crate::platform::ffi;
 
 /// Channel and BSSID of an access point.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

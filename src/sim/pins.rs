@@ -7,7 +7,7 @@ use std::sync::{Mutex, MutexGuard};
 use super::dht22::Dht22Model;
 use super::frame::Frame;
 use super::ssd1306::I2cBus;
-use crate::gpio::{D1, D2, D5, D6, D7};
+use crate::drivers::gpio::{D1, D2, D5, D6, D7};
 
 struct Board {
     // Pins the firmware currently drives low (open drain: high = released).

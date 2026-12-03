@@ -4,8 +4,8 @@
 mod common;
 
 use common::*;
-use envmonitor::devices::{Display, Displays, Font};
-use envmonitor::show_reading;
+use envmonitor::drivers::{Display, Displays, Font};
+use envmonitor::app::show_reading;
 
 #[test]
 fn reading_is_shown_with_one_decimal() {

@@ -4,7 +4,7 @@
 mod common;
 
 use common::*;
-use envmonitor::SLEEP_US;
+use envmonitor::config::SLEEP_US;
 
 #[test]
 fn request_goes_to_the_server_path_with_the_reading() {

@@ -20,15 +20,13 @@ remains under the firmware.)
 
 | Path | Purpose |
 |---|---|
-| `src/lib.rs` | Firmware logic: Wi-Fi with access-point caching, sensor reading, displays, HTTP upload, deep sleep; the Arduino `setup()`/`loop()` entry points |
-| `src/wifi.rs` | Wi-Fi station mode on the NONOS SDK (the calls `WiFi.begin()` makes) |
-| `src/http.rs` | HTTP GET on lwIP's raw TCP API, async on Embassy |
-| `src/system.rs` | Serial output, RTC memory, deep sleep |
-| `src/devices.rs` | DHT22 and SSD1306 OLED drivers (`dht-sensor`, `ssd1306` and `embedded-graphics` crates) |
-| `src/gpio.rs`, `src/i2c.rs` | Open-drain GPIO pins, delays and a bit-banged I²C master as `embedded-hal` types |
-| `src/runtime.rs` | Embassy executor run loop and panic handler |
-| `src/arduino.rs` | Embassy time driver, interrupt masking, atomic helpers |
-| `src/ffi.rs` | Declarations of the C functions and structs the firmware uses |
+| `src/lib.rs` | Module tree and the Arduino `setup()`/`loop()` entry points |
+| `src/config.rs` | Wi-Fi credentials, server, timeouts, sleep interval, OLED power behavior |
+| `src/log.rs` | `log!`: formatted lines on the serial port |
+| `src/app/` | What the device does each wake: `mod.rs` (the wake cycle), `connect.rs` (Wi-Fi with cache and fallback), `measure.rs` (sensor and displays), `upload.rs` (HTTP upload), `wifi_cache.rs` (access-point cache in RTC memory) |
+| `src/drivers/` | Hardware drivers: `dht22.rs`, `display.rs` (OLEDs), `gpio.rs` (open-drain pins), `i2c.rs` (bit-banged I²C) |
+| `src/net/` | `wifi.rs` (station mode on the NONOS SDK), `http.rs` (HTTP GET on lwIP) |
+| `src/platform/` | `ffi.rs` (C API declarations), `executor.rs` (Embassy run loop), `time.rs` (time driver), `sync.rs` (critical sections, atomics), `system.rs` (serial, RTC memory, deep sleep), `panic.rs` |
 | `src/sim/` | Host only: the simulator (defines those C functions over a simulated world) |
 | `tests/` | Tests that run the firmware in the simulator |
 | `sim/main.rs`, `sim/bench.sh` | Benchmark runner and script |
@@ -54,8 +52,8 @@ usual pull-up resistors (most modules have them).
 
 ## Configuration
 
-The Wi-Fi credentials, server and sleep interval are constants at the top of
-`src/lib.rs`: `SSID`, `PASSWORD`, `SERVER_HOST`, `SERVER_PATH` and `SLEEP_US`.
+The Wi-Fi credentials, server and sleep interval are constants in
+`src/config.rs`: `SSID`, `PASSWORD`, `SERVER_HOST`, `SERVER_PATH` and `SLEEP_US`.
 
 The server receives `GET <SERVER_PATH>?t=<temperature>&h=<humidity>` on port
 80, with both values rounded to one decimal place.
@@ -198,15 +196,15 @@ e.g. `SIM_DHCP_MS=1500 make bench`.
   build compiles `core` from source for it (`-Z build-std=core`).
 - **No compare-and-swap.** The ESP8266 CPU has no atomic compare-and-swap,
   so the target spec disables it and Embassy falls back to critical sections,
-  which `src/arduino.rs` implements by masking interrupts (`rsil 15`). LLVM
-  still emits calls for plain atomic loads and stores; `src/arduino.rs`
+  which `src/platform/sync.rs` implements by masking interrupts (`rsil 15`).
+  LLVM still emits calls for plain atomic loads and stores; `sync.rs`
   provides them, since aligned accesses are atomic on this single-core chip.
 - **Embassy on the Arduino core.** The time driver uses `micros64()`, and the
   executor's run loop calls `delay()` when no task is ready, which hands
   control back to the SDK so Wi-Fi and the watchdog keep running. lwIP and
   Wi-Fi callbacks only record what happened and wake the waiting task.
-- **Sensor and displays.** `src/gpio.rs` drives open-drain pins through the
-  core's `pinMode`/`digitalWrite`/`digitalRead`, and `src/i2c.rs` bit-bangs
+- **Sensor and displays.** `src/drivers/gpio.rs` drives open-drain pins through the
+  core's `pinMode`/`digitalWrite`/`digitalRead`, and `src/drivers/i2c.rs` bit-bangs
   I²C for the OLEDs. The DHT22 read masks interrupts for its ~5 ms because the
   sensor's pulses are only 26–70 µs long. The OLED text uses
   embedded-graphics' built-in fonts (6x10 and 10x20).
@@ -229,7 +227,7 @@ Each wake cycle is kept short:
 - The Wi-Fi config is set with `wifi_station_set_config_current`, so it's
   never written to flash.
 - The Wi-Fi connection gives up after 10 s and the HTTP request after 5 s.
-- `DISPLAYS_OFF_DURING_SLEEP` (on by default, in `src/lib.rs`) puts both
+- `DISPLAYS_OFF_DURING_SLEEP` (on by default, in `src/config.rs`) puts both
   OLEDs in power-save mode before deep sleep; lit, they keep drawing current
   the whole time. The trade-off: the reading is only visible while the device
   is awake (2–3 s of every ~32 s cycle). Set it to `false` to keep the screens
@@ -274,7 +272,7 @@ support in 0.17, and espflash dropped it in 3.0.
   and copy over renamed fields or the new `data-layout`, keeping
   `"cpu": "esp8266"` and `"atomic-cas": false`.
 - **`undefined reference to __atomic_load_4`** (or similar): a new atomic
-  width is in use; add it to the `atomics` module in `src/arduino.rs`.
+  width is in use; add it to the `atomics` module in `src/platform/sync.rs`.
 - **`section .text1 will not fit in region iram1_0_seg`**: Rust code ended up
   in IRAM. Check that `target/flash/objects` contains `*.c.o` files.
 - **`cannot find -lenvmonitor_flash`** or **`Nothing to build`**: the Rust

@@ -13,7 +13,7 @@
 
 use std::sync::{Mutex, MutexGuard};
 
-use envmonitor::devices::{Display, Font};
+use envmonitor::drivers::{Display, Font};
 use envmonitor::sim;
 
 pub const AP_CHANNEL: u8 = 6;
@@ -112,5 +112,5 @@ pub fn serial_output() -> String {
 
 /// Runs one wake cycle to completion and returns the requested sleep time.
 pub fn run_wake_cycle() -> u64 {
-    envmonitor::block_on(envmonitor::wake_cycle())
+    envmonitor::block_on(envmonitor::app::wake_cycle())
 }

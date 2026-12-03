@@ -5,7 +5,7 @@ use embedded_hal::delay::DelayNs;
 use embedded_hal::digital::{InputPin, OutputPin};
 use embedded_hal::i2c::{self, ErrorKind, NoAcknowledgeSource, Operation, SevenBitAddress};
 
-use crate::gpio::{Delay, Pin};
+use super::gpio::{Delay, Pin};
 
 // Half of the SCL period.
 const HALF_PERIOD_US: u32 = 5;

@@ -15,7 +15,7 @@ use embassy_sync::signal::Signal;
 use embassy_time::{Duration, with_timeout};
 use heapless::{String, Vec};
 
-use crate::ffi::{self, IpAddr, Pbuf, TcpPcb};
+use crate::platform::ffi::{self, IpAddr, Pbuf, TcpPcb};
 
 /// Same as the Arduino HTTPClient's default.
 pub const TIMEOUT: Duration = Duration::from_secs(5);

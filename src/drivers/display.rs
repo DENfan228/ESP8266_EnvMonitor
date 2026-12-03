@@ -1,9 +1,9 @@
-//! The DHT22 sensor and the two SSD1306 OLEDs, driven from Rust over GPIO.
+//! The two SSD1306 128x32 OLEDs, each on its own bit-banged I²C bus, through
+//! the ssd1306 and embedded-graphics crates.
 //!
 //! The u8g2 fonts of the original firmware aren't available here, so the
 //! text uses embedded-graphics' built-in fonts (6x10 and 10x20).
 
-use dht_sensor::dht22;
 use embedded_graphics::mono_font::MonoTextStyle;
 use embedded_graphics::mono_font::ascii::{FONT_6X10, FONT_10X20};
 use embedded_graphics::pixelcolor::BinaryColor;
@@ -13,38 +13,8 @@ use ssd1306::mode::BufferedGraphicsMode;
 use ssd1306::prelude::*;
 use ssd1306::{I2CDisplayInterface, Ssd1306};
 
-use crate::gpio::{D1, D2, D5, D6, D7, Delay, Pin};
-use crate::i2c::BitbangI2c;
-
-/// DHT22 on D6.
-pub struct Dht22 {
-    pin: Pin,
-}
-
-impl Dht22 {
-    pub fn new() -> Self {
-        Self { pin: Pin::open_drain(D6) }
-    }
-
-    /// Returns (temperature °C, relative humidity %); both NaN if the read
-    /// failed (no response or bad checksum).
-    pub fn read(&mut self) -> (f32, f32) {
-        // The sensor answers with 26-70 µs pulses, so interrupts (Wi-Fi
-        // included) are masked for the ~5 ms the read takes.
-        let reading = critical_section::with(|_| dht22::blocking::read(&mut Delay, &mut self.pin));
-
-        match reading {
-            Ok(reading) => (reading.temperature, reading.relative_humidity),
-            Err(_) => (f32::NAN, f32::NAN),
-        }
-    }
-}
-
-impl Default for Dht22 {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+use super::gpio::{D1, D2, D5, D7};
+use super::i2c::BitbangI2c;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Display {

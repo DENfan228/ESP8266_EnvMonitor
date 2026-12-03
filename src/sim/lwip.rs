@@ -5,7 +5,7 @@
 use std::ffi::{CStr, CString, c_char, c_void};
 
 use super::world::{self, Event, Pcb, SERVER_IP};
-use crate::ffi::{DnsFoundFn, ERR_INPROGRESS, ERR_OK, Err, IpAddr, Pbuf, TcpConnectedFn, TcpErrFn, TcpPcb, TcpRecvFn};
+use crate::platform::ffi::{DnsFoundFn, ERR_INPROGRESS, ERR_OK, Err, IpAddr, Pbuf, TcpConnectedFn, TcpErrFn, TcpPcb, TcpRecvFn};
 
 const ERR_RTE: Err = -4;
 const ERR_ABRT: Err = -13;

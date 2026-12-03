@@ -17,7 +17,7 @@ pub const D6: u8 = 12;
 pub const D7: u8 = 13;
 
 mod platform {
-    use crate::ffi;
+    use crate::platform::ffi;
 
     pub fn set_open_drain(pin: u8) {
         unsafe { ffi::pinMode(pin, ffi::OUTPUT_OPEN_DRAIN) }

@@ -5,7 +5,7 @@ use std::ffi::{c_char, c_int, c_void};
 use std::io::Write;
 
 use super::world::{self, Event, RTC_BYTES};
-use crate::ffi::{STATION_MODE, StationConfig, WifiEventHandler};
+use crate::platform::ffi::{STATION_MODE, StationConfig, WifiEventHandler};
 
 // --- Arduino core ---
 

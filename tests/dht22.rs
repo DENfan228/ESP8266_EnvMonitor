@@ -4,7 +4,7 @@
 mod common;
 
 use common::*;
-use envmonitor::devices::Dht22;
+use envmonitor::drivers::Dht22;
 
 fn read() -> (f32, f32) {
     Dht22::new().read()

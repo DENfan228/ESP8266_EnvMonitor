@@ -3,7 +3,7 @@
 mod common;
 
 use common::*;
-use envmonitor::{WifiCache, crc32};
+use envmonitor::app::wifi_cache::{WifiCache, crc32};
 
 #[test]
 fn crc32_matches_standard_check_values() {

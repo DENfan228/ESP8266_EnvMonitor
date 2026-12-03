@@ -4,7 +4,7 @@
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::ffi;
+use super::ffi;
 
 static UART: AtomicUsize = AtomicUsize::new(0);
 
