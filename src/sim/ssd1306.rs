@@ -4,7 +4,7 @@
 //! frame memory and whether the panel is on.
 
 use super::frame::Frame;
-use super::sim_display_power;
+use super::world;
 
 const ADDRESS: u8 = 0x3C;
 
@@ -24,7 +24,7 @@ pub(super) struct I2cBus {
 }
 
 impl I2cBus {
-    pub(super) fn new(display: i32) -> Self {
+    pub(super) fn new(display: usize) -> Self {
         Self {
             scl: true,
             sda_master: true,
@@ -122,7 +122,7 @@ impl I2cBus {
 }
 
 pub(super) struct Ssd1306Model {
-    display: i32,
+    display: usize,
     pub(super) frame: Frame,
     columns: (u8, u8),
     pages: (u8, u8),
@@ -131,7 +131,7 @@ pub(super) struct Ssd1306Model {
 }
 
 impl Ssd1306Model {
-    fn new(display: i32) -> Self {
+    fn new(display: usize) -> Self {
         Self { display, frame: Frame::default(), columns: (0, 127), pages: (0, 3), column: 0, page: 0 }
     }
 
@@ -153,7 +153,8 @@ impl Ssd1306Model {
         while let Some((&command, rest)) = bytes.split_first() {
             let arguments = match command {
                 0xAE | 0xAF => {
-                    unsafe { sim_display_power(self.display, command == 0xAF) };
+                    let display = self.display;
+                    world::with(|w| w.display_on[display] = command == 0xAF);
                     0
                 }
                 0x21 if rest.len() >= 2 => {

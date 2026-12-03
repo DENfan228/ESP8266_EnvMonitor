@@ -10,7 +10,6 @@ bench = false
 doctest = false
 
 [dependencies]
-critical-section = { version = "1.2", features = ["restore-state-u32"] }
 dht-sensor = "0.3"
 embassy-executor = "0.10"
 embassy-futures = "0.1"
@@ -23,8 +22,19 @@ embedded-hal = "1"
 heapless = "0.9"
 ssd1306 = "0.10"
 
-[build-dependencies]
-cc = "1"
+# Critical sections mask interrupts on the ESP8266 (src/arduino.rs); on the
+# host, the crate's std implementation is used.
+[target.'cfg(target_os = "none")'.dependencies]
+critical-section = { version = "1.2", features = ["restore-state-u32"] }
+
+[target.'cfg(not(target_os = "none"))'.dependencies]
+critical-section = { version = "1.2", features = ["std"] }
+
+# The simulator's benchmark runner (host only; see sim/bench.sh).
+[[bin]]
+name = "sim"
+path = "sim/main.rs"
+test = false
 
 [profile.dev]
 panic = "abort"

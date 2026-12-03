@@ -1,42 +1,23 @@
-//! Shared helpers for the tests. The crate runs against the simulator in sim/
-//! (linked by build.rs) through the real rust_shim.cpp, with a virtual clock,
-//! so a whole wake cycle runs in milliseconds. The DHT22 and the OLEDs are
-//! modeled at the pin level (src/sim), so their Rust drivers run for real.
+//! Shared helpers for the tests. The firmware runs unchanged against the
+//! simulator in src/sim, which provides the C functions it calls (Arduino
+//! core, NONOS SDK, lwIP) with a virtual clock, so a whole wake cycle runs in
+//! milliseconds. The DHT22 and the OLEDs are modeled at the pin level, so
+//! their drivers run for real.
 //!
-//! Default scenario (sim/world.cpp, sim/model.h): access point on channel 6,
-//! full scan + association + DHCP takes 3 s, a known channel and BSSID skip
-//! the 2 s scan, HTTP takes 0.4 s, the sensor reads 21.5 °C / 48.2 %.
+//! Default scenario (src/sim/world.rs): access point on channel 6; scanning,
+//! association and DHCP take 3 s together, and a known channel and BSSID skip
+//! the 2 s scan; the HTTP request takes 0.4 s; the sensor reads 21.5 °C and
+//! 48.2 %.
 
 #![allow(dead_code)] // each test file uses a different subset
 
-use std::ffi::{CStr, c_char};
 use std::sync::{Mutex, MutexGuard};
 
 use envmonitor::devices::{Display, Font};
+use envmonitor::sim;
 
 pub const AP_CHANNEL: u8 = 6;
 pub const AP_BSSID: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
-
-mod ffi {
-    use std::ffi::c_char;
-
-    unsafe extern "C" {
-        pub fn sim_reset();
-        pub fn sim_set_access_point(available: bool, channel: i32, bssid: *const u8);
-        pub fn sim_set_sensor(temperature: f32, humidity: f32);
-        pub fn sim_set_http_status(status: i32);
-        pub fn sim_set_timing_ms(scan: u32, associate: u32, dhcp: u32, http: u32);
-        pub fn sim_now_us() -> u64;
-        pub fn sim_wifi_begin_count() -> i32;
-        pub fn sim_last_begin_channel() -> i32;
-        pub fn sim_radio_on() -> bool;
-        pub fn sim_http_request_count() -> i32;
-        pub fn sim_last_http_url() -> *const c_char;
-        pub fn sim_energy_mas() -> f64;
-        pub fn sim_serial_output() -> *const c_char;
-        pub fn sim_rtc_memory() -> *mut u8;
-    }
-}
 
 static SIM: Mutex<()> = Mutex::new(());
 
@@ -44,65 +25,66 @@ static SIM: Mutex<()> = Mutex::new(());
 /// one at a time. Holding the guard also starts from a fresh simulated world.
 pub fn sim() -> MutexGuard<'static, ()> {
     let guard = SIM.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    unsafe { ffi::sim_reset() };
-    envmonitor::sim::reset();
+    sim::reset();
 
     guard
-}
-
-fn c_string(ptr: *const c_char) -> String {
-    unsafe { CStr::from_ptr(ptr) }.to_str().unwrap().to_owned()
 }
 
 // --- Scenario ---
 
 pub fn no_access_point() {
-    unsafe { ffi::sim_set_access_point(false, 0, std::ptr::null()) };
+    sim::set_access_point(false, 0, [0; 6]);
 }
 
 pub fn sensor(temperature: f32, humidity: f32) {
-    unsafe { ffi::sim_set_sensor(temperature, humidity) };
+    sim::set_sensor(temperature, humidity);
 }
 
-pub fn http_status(status: i32) {
-    unsafe { ffi::sim_set_http_status(status) };
+pub fn http_status(status: u16) {
+    sim::set_http_status(status);
 }
 
-pub fn timing_ms(scan: u32, associate: u32, dhcp: u32, http: u32) {
-    unsafe { ffi::sim_set_timing_ms(scan, associate, dhcp, http) };
+/// Wi-Fi and HTTP timings in ms; `http` is the whole request (DNS, TCP
+/// handshake and response).
+pub fn timing_ms(scan: u64, associate: u64, dhcp: u64, http: u64) {
+    sim::configure_model(|m| {
+        m.scan_us = scan * 1000;
+        m.associate_us = associate * 1000;
+        m.dhcp_us = dhcp * 1000;
+        m.http_us = (http * 1000).saturating_sub(m.dns_us + m.tcp_connect_us);
+    });
 }
 
+/// Flips a byte of RTC user memory (the Wi-Fi cache lives at its start).
 pub fn corrupt_rtc_byte(index: usize) {
-    unsafe { *ffi::sim_rtc_memory().add(index) ^= 0xFF };
+    sim::corrupt_rtc_user_byte(index);
 }
 
 // --- Observations ---
 
 pub fn elapsed_ms() -> u64 {
-    let us = unsafe { ffi::sim_now_us() };
-
-    us / 1000
+    sim::now_us() / 1000
 }
 
-pub fn wifi_begin_count() -> i32 {
-    unsafe { ffi::sim_wifi_begin_count() }
+pub fn wifi_begin_count() -> u32 {
+    sim::wifi_begin_count()
 }
 
-/// Channel passed to the last WiFi.begin() (0 = full scan).
+/// Channel set for the last connection attempt (0 = full scan).
 pub fn last_begin_channel() -> i32 {
-    unsafe { ffi::sim_last_begin_channel() }
+    i32::from(sim::last_begin_channel())
 }
 
 pub fn radio_on() -> bool {
-    unsafe { ffi::sim_radio_on() }
+    sim::radio_on()
 }
 
-pub fn http_request_count() -> i32 {
-    unsafe { ffi::sim_http_request_count() }
+pub fn http_request_count() -> u32 {
+    sim::http_request_count()
 }
 
 pub fn last_http_url() -> String {
-    c_string(unsafe { ffi::sim_last_http_url() })
+    sim::last_http_url()
 }
 
 /// Asserts that a display's memory holds exactly `text` in the large font,
@@ -112,24 +94,20 @@ pub fn assert_shows(display: Display, text: &str) {
 }
 
 pub fn assert_shows_in(display: Display, font: Font, y: i32, text: &str) {
-    assert_eq!(
-        envmonitor::sim::display_frame(display),
-        envmonitor::sim::render(font, y, text),
-        "{display:?} display should show {text:?}"
-    );
+    assert_eq!(sim::display_frame(display), sim::render(font, y, text), "{display:?} display should show {text:?}");
 }
 
 /// Whether a display is lit (false in power-save mode).
 pub fn display_on(display: Display) -> bool {
-    envmonitor::sim::display_on(display)
+    sim::display_on(display)
 }
 
 pub fn energy_mas() -> f64 {
-    unsafe { ffi::sim_energy_mas() }
+    sim::energy_mas()
 }
 
 pub fn serial_output() -> String {
-    c_string(unsafe { ffi::sim_serial_output() })
+    sim::serial_output()
 }
 
 /// Runs one wake cycle to completion and returns the requested sleep time.

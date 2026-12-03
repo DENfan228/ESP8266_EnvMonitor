@@ -5,7 +5,7 @@
 //! 50 µs low followed by a 26 µs (0) or 70 µs (1) high: humidity × 10,
 //! temperature × 10 (top bit = sign), and a checksum byte.
 
-use super::{now_us, sim_sensor_values};
+use super::world;
 
 // Shortest low pulse the sensor treats as a start signal.
 const MIN_START_US: u64 = 500;
@@ -25,7 +25,7 @@ impl Default for Dht22Model {
 impl Dht22Model {
     /// The MCU drove the line low (`low`) or released it.
     pub(super) fn drive(&mut self, low: bool) {
-        let now = now_us();
+        let now = world::with(|w| w.now_us);
 
         if low {
             self.low_since.get_or_insert(now);
@@ -47,7 +47,7 @@ impl Dht22Model {
         let Some(start) = self.response_start else {
             return true;
         };
-        let t = now_us() - start;
+        let t = world::with(|w| w.now_us) - start;
 
         let mut phases = [(30, true), (80, false), (80, true)].into_iter().chain(
             self.bits.iter().flat_map(|&bit| [(50, false), (if bit { 70 } else { 26 }, true)]),
@@ -65,8 +65,7 @@ impl Dht22Model {
 /// The 40 bits the sensor sends for the simulator's current values, or `None`
 /// if the sensor is set to fail (NaN), in which case it doesn't answer.
 fn reading_bits() -> Option<[bool; 40]> {
-    let (mut temperature, mut humidity) = (0.0, 0.0);
-    unsafe { sim_sensor_values(&mut temperature, &mut humidity) };
+    let (temperature, humidity) = world::with(|w| (w.temperature, w.humidity));
 
     if temperature.is_nan() || humidity.is_nan() {
         return None;

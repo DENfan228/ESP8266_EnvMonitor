@@ -1,7 +1,9 @@
 #!/bin/sh
 # Compares firmware builds in the simulator: runs CYCLES wake cycles of each
 # (the first from cold RTC memory, the rest keeping it, like real deep sleep)
-# and estimates battery life from the timing and current model in sim/model.h.
+# and estimates battery life from the timing and current model. The Rust
+# firmware runs on src/sim (model in src/sim/world.rs); the original runs on
+# its own C++ simulator from the legacy-baseline tag, with the same model.
 #
 # The numbers come from that model, not from measurements: use them to compare
 # builds with each other, not as a prediction for a real board.
@@ -9,7 +11,7 @@
 # Usage: sim/bench.sh NAME=BINARY... (e.g. original=target/sim/original)
 # Environment: CYCLES (default 20), BATTERY_MAH (default 2000), USABLE
 # (fraction of the capacity actually usable after regulator losses and the
-# discharge curve, default 0.85), plus the SIM_* overrides in sim/main.cpp.
+# discharge curve, default 0.85), plus the SIM_* overrides in sim/main.rs.
 
 set -eu
 
@@ -58,7 +60,7 @@ run_profile() {
     done
 }
 
-printf 'Simulated %s wake cycles per build, %s mAh battery, %s usable (model: sim/model.h)\n' \
+printf 'Simulated %s wake cycles per build, %s mAh battery, %s usable\n' \
     "$CYCLES" "$BATTERY_MAH" "$USABLE"
 
 run_profile "NodeMCU as built (board draws ~10 mA asleep, plus any OLEDs left lit)" "$@"

@@ -1,22 +1,26 @@
 //! ESP8266 environment monitor: reads a DHT22, shows the values on two OLEDs,
 //! sends them to the server over Wi-Fi and goes back to deep sleep.
 //!
-//! The DHT22 and the OLEDs are driven from Rust (`devices`); Wi-Fi, HTTP and
-//! system calls go through `rust_shim.cpp`. Wi-Fi connects concurrently with
-//! the DHT22 warm-up.
+//! Everything is Rust: the drivers (`devices`), Wi-Fi (`wifi`, on the NONOS
+//! SDK) and HTTP (`http`, on lwIP) call the Arduino core's and the SDK's C
+//! APIs directly. Wi-Fi connects concurrently with the DHT22 warm-up.
 //!
-//! On the ESP8266 the crate is `no_std`. On the host it uses `std` and links
-//! against the simulator in sim/ (see build.rs), which is how the tests in
-//! tests/ and the benchmark run it.
+//! On the ESP8266 the crate is `no_std` and the Arduino core calls `setup()`.
+//! On the host it uses `std`, and `sim` provides the same C functions as a
+//! simulator, which is how the tests in tests/ and the benchmark run it.
 
 #![cfg_attr(target_os = "none", no_std)]
+#![cfg_attr(target_os = "none", feature(asm_experimental_arch))]
 
 mod arduino;
 pub mod devices;
 mod ffi;
 mod gpio;
+mod http;
 mod i2c;
 mod runtime;
+mod system;
+mod wifi;
 
 #[cfg(not(target_os = "none"))]
 pub mod sim;
@@ -24,21 +28,20 @@ pub mod sim;
 #[cfg(not(target_os = "none"))]
 pub use runtime::block_on;
 
-use core::ffi::{CStr, c_char};
 use core::fmt::Write;
 
 use embassy_futures::join::join;
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer, with_deadline};
 use heapless::String;
 
 use devices::{Dht22, Display, Displays, Font};
+use wifi::AccessPoint;
 
 // Wi-Fi and server settings
-const SSID: &CStr = c"test_qubik";
-const PASSWORD: &CStr = c"12345678";
-const SERVER: &str = "http://DENfan.pythonanywhere.com/update";
+const SSID: &str = "test_qubik";
+const PASSWORD: &str = "12345678";
+const SERVER_HOST: &str = "DENfan.pythonanywhere.com";
+const SERVER_PATH: &str = "/update";
 
 /// Deep sleep duration between measurements (µs).
 pub const SLEEP_US: u64 = 30_000_000;
@@ -53,21 +56,23 @@ macro_rules! println {
     ($($arg:tt)*) => {{
         let mut line = String::<160>::new();
         let _ = writeln!(line, $($arg)*);
-        ffi::serial_write(&line);
+        system::serial_write(&line);
     }};
 }
 
-static WIFI_GOT_IP: Signal<CriticalSectionRawMutex, ()> = Signal::new();
-
+/// Arduino entry point, called once after boot. Never returns: the wake
+/// cycle ends in deep sleep, which resets the chip.
 #[unsafe(no_mangle)]
-pub extern "C" fn envmonitor_on_wifi_got_ip() {
-    WIFI_GOT_IP.signal(());
-}
+pub extern "C" fn setup() {
+    system::serial_init();
+    system::serial_write("\n");
 
-#[unsafe(no_mangle)]
-pub extern "C" fn envmonitor_main() -> ! {
     runtime::run(|spawner| spawner.spawn(app().unwrap()))
 }
+
+/// Arduino's main loop, never reached.
+#[unsafe(export_name = "loop")]
+pub extern "C" fn arduino_loop() {}
 
 /// Access point cached in RTC memory (survives deep sleep). Knowing the
 /// channel and BSSID lets the ESP connect without scanning.
@@ -90,39 +95,34 @@ impl WifiCache {
     /// Reads the cache from RTC memory; `None` if it is missing or corrupted.
     pub fn load() -> Option<Self> {
         let mut words = [0u32; Self::WORDS];
-        
-        if !unsafe { ffi::shim_rtc_read(0, words.as_mut_ptr(), size_of::<Self>()) } {
+
+        if !system::rtc_read(0, &mut words) {
             return None;
         }
-        
+
         let cache: Self = unsafe { core::mem::transmute(words) };
         (cache.crc == cache.checksum()).then_some(cache)
     }
 
     pub fn store(mut self) {
         self.crc = self.checksum();
-        
-        let mut words: [u32; Self::WORDS] = unsafe { core::mem::transmute(self) };
-        unsafe { ffi::shim_rtc_write(0, words.as_mut_ptr(), size_of::<Self>()) };
-    }
 
-    /// The access point Wi-Fi is currently connected to.
-    pub fn current() -> Self {
-        let mut cache = Self::default();
-        unsafe { ffi::shim_wifi_ap_info(&mut cache.channel, cache.bssid.as_mut_ptr()) };
-        
-        cache
+        let words: [u32; Self::WORDS] = unsafe { core::mem::transmute(self) };
+        system::rtc_write(0, &words);
     }
 
     pub fn clear() {
         // crc = 0 does not match the CRC-32 of the zeroed fields
-        let mut words = [0u32; Self::WORDS];
-        unsafe { ffi::shim_rtc_write(0, words.as_mut_ptr(), size_of::<Self>()) };
+        system::rtc_write(0, &[0u32; Self::WORDS]);
+    }
+
+    fn access_point(&self) -> AccessPoint {
+        AccessPoint { channel: self.channel, bssid: self.bssid }
     }
 
     fn checksum(&self) -> u32 {
         let mut data = [self.channel, 0, 0, 0, 0, 0, 0];
-        
+
         data[1..].copy_from_slice(&self.bssid);
         crc32(&data)
     }
@@ -131,7 +131,7 @@ impl WifiCache {
 /// Standard CRC-32 (IEEE 802.3).
 pub fn crc32(data: &[u8]) -> u32 {
     let mut crc = !0u32;
-    
+
     for &byte in data {
         crc ^= byte as u32;
         for _ in 0..8 {
@@ -142,24 +142,18 @@ pub fn crc32(data: &[u8]) -> u32 {
     !crc
 }
 
-fn wifi_begin(ap: Option<&WifiCache>) {
-    WIFI_GOT_IP.reset();
-   
-    let (channel, bssid) = match ap {
-        Some(ap) => (ap.channel as i32, ap.bssid.as_ptr()),
-        None => (0, core::ptr::null()),
-    };
-
-    unsafe { ffi::shim_wifi_begin(SSID.as_ptr(), PASSWORD.as_ptr(), channel, bssid) };
-}
-
-async fn connect_wifi(start: Instant, cached: bool) -> bool {
+async fn connect_wifi(start: Instant, cached: Option<WifiCache>) -> bool {
     let deadline = start + WIFI_TIMEOUT;
+
+    if !wifi::begin(SSID, PASSWORD, cached.map(|cache| cache.access_point())).await {
+        println!("WiFi couldn't start");
+        return false;
+    }
 
     // If the cached access point does not answer, drop the cache and retry
     // with a full scan within the same timeout.
-    if cached {
-        if with_deadline(start + WIFI_TIMEOUT / 2, WIFI_GOT_IP.wait()).await.is_ok() {
+    if cached.is_some() {
+        if with_deadline(start + WIFI_TIMEOUT / 2, wifi::wait_for_ip()).await.is_ok() {
             println!("WiFi connected in {} ms", start.elapsed().as_millis());
             return true;
         }
@@ -167,11 +161,11 @@ async fn connect_wifi(start: Instant, cached: bool) -> bool {
         println!("Cached AP failed, rescanning");
         WifiCache::clear();
 
-        unsafe { ffi::shim_wifi_disconnect(false) };
-        wifi_begin(None);
+        wifi::disconnect(false);
+        wifi::begin(SSID, PASSWORD, None).await;
     }
 
-    let connected = with_deadline(deadline, WIFI_GOT_IP.wait()).await.is_ok();
+    let connected = with_deadline(deadline, wifi::wait_for_ip()).await.is_ok();
     if connected {
         println!("WiFi connected in {} ms", start.elapsed().as_millis());
     }
@@ -192,7 +186,7 @@ async fn measure(displays: &mut Displays) -> (f32, f32) {
     warm_up.await;
 
     let (t, h) = dht.read();
-    
+
     show_reading(displays, t, h);
 
     (t, h)
@@ -201,41 +195,34 @@ async fn measure(displays: &mut Displays) -> (f32, f32) {
 /// Shows the reading on both displays.
 pub fn show_reading(displays: &mut Displays, t: f32, h: f32) {
     let mut text = String::<16>::new();
-    
+
     if t.is_nan() {
         let _ = write!(text, "T: -- C");
     } else {
         let _ = write!(text, "T: {t:.1} C");
     }
-   
+
     displays.show(Display::Temperature, Font::Large, 26, &text);
 
     text.clear();
-    
+
     if h.is_nan() {
         let _ = write!(text, "H: -- %");
     } else {
         let _ = write!(text, "H: {h:.1} %");
     }
-    
+
     displays.show(Display::Humidity, Font::Large, 26, &text);
 }
 
-fn send_reading(t: f32, h: f32) {
-    let mut url = String::<128>::new();
-    let _ = write!(url, "{SERVER}?t={t:.1}&h={h:.1}");
-    println!("Sending request to: {url}");
+async fn send_reading(t: f32, h: f32) {
+    let mut path = String::<64>::new();
+    let _ = write!(path, "{SERVER_PATH}?t={t:.1}&h={h:.1}");
+    println!("Sending request to: http://{SERVER_HOST}{path}");
 
-    if url.push('\0').is_err() {
-        println!("URL too long");
-        return;
-    }
-    
-    let code = unsafe { ffi::shim_http_get(url.as_ptr() as *const c_char) };
-    if code > 0 {
-        println!("HTTP Response code: {code}");
-    } else {
-        println!("Error code: {code}");
+    match http::get(SERVER_HOST, &path).await {
+        Ok(status) => println!("HTTP Response code: {status}"),
+        Err(error) => println!("HTTP request failed: {error:?}"),
     }
 }
 
@@ -243,14 +230,14 @@ fn send_reading(t: f32, h: f32) {
 async fn app() {
     let sleep_us = wake_cycle().await;
 
-    ffi::deep_sleep(sleep_us)
+    system::deep_sleep(sleep_us)
 }
 
 /// Everything the device does while awake; returns how long to deep-sleep.
 pub async fn wake_cycle() -> u64 {
     let start = Instant::now();
 
-    unsafe { ffi::shim_wifi_init() };
+    wifi::init();
 
     // Start connecting to Wi-Fi right away so it runs concurrently with
     // the sensor warm-up.
@@ -259,23 +246,21 @@ pub async fn wake_cycle() -> u64 {
         Some(ap) => println!("Connecting to WiFi (cached channel {})", ap.channel),
         None => println!("Connecting to WiFi (full scan)"),
     }
-    
-    wifi_begin(cached.as_ref());
 
     let mut displays = Displays::new();
-    let (connected, (t, h)) = join(connect_wifi(start, cached.is_some()), measure(&mut displays)).await;
+    let (connected, (t, h)) = join(connect_wifi(start, cached), measure(&mut displays)).await;
 
-    if connected {
-        WifiCache::current().store();
+    if connected && let Some(ap) = wifi::connected_to() {
+        WifiCache::new(ap.channel, ap.bssid).store();
     }
 
     if connected && !t.is_nan() && !h.is_nan() {
-        send_reading(t, h);
+        send_reading(t, h).await;
     } else {
         println!("WiFi Connection failed or Sensor Error!");
     }
 
-    unsafe { ffi::shim_wifi_disconnect(true) };
+    wifi::disconnect(true);
 
     if DISPLAYS_OFF_DURING_SLEEP {
         displays.power_save(true);

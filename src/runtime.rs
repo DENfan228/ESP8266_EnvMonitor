@@ -48,7 +48,7 @@ fn step(executor: &'static raw::Executor) {
     }
 
     let idle_ms = (next.saturating_sub(now) / 1000).min(MAX_IDLE_MS);
-    unsafe { ffi::shim_delay(idle_ms as u32) };
+    unsafe { ffi::delay(idle_ms as u32) };
 }
 
 /// Runs a future to completion on a fresh executor, driving the simulator's
@@ -100,6 +100,6 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     let mut msg = heapless::String::<160>::new();
     let _ = writeln!(msg, "\npanic: {info}");
 
-    ffi::serial_write(&msg);
-    ffi::deep_sleep(crate::SLEEP_US)
+    crate::system::serial_write(&msg);
+    crate::system::deep_sleep(crate::SLEEP_US)
 }

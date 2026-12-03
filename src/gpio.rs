@@ -1,8 +1,8 @@
 //! Open-drain GPIO pins and microsecond delays as `embedded-hal` types, for
 //! the DHT22 and the bit-banged I²C buses.
 //!
-//! On the ESP8266 these call the Arduino core's C functions directly (no shim
-//! needed); on the host they drive the device models in `sim`.
+//! They call the Arduino core's C pin functions, which the host simulator
+//! (`sim`) also provides.
 
 use core::convert::Infallible;
 
@@ -16,44 +16,23 @@ pub const D5: u8 = 14;
 pub const D6: u8 = 12;
 pub const D7: u8 = 13;
 
-#[cfg(target_os = "none")]
 mod platform {
-    const OUTPUT_OPEN_DRAIN: u8 = 0x03;
-
-    unsafe extern "C" {
-        fn pinMode(pin: u8, mode: u8);
-        fn digitalWrite(pin: u8, value: u8);
-        fn digitalRead(pin: u8) -> i32;
-        fn delayMicroseconds(us: u32);
-    }
+    use crate::ffi;
 
     pub fn set_open_drain(pin: u8) {
-        unsafe { pinMode(pin, OUTPUT_OPEN_DRAIN) }
+        unsafe { ffi::pinMode(pin, ffi::OUTPUT_OPEN_DRAIN) }
     }
 
     pub fn write(pin: u8, high: bool) {
-        unsafe { digitalWrite(pin, high as u8) }
+        unsafe { ffi::digitalWrite(pin, high as u8) }
     }
 
     pub fn read(pin: u8) -> bool {
-        unsafe { digitalRead(pin) != 0 }
+        unsafe { ffi::digitalRead(pin) != 0 }
     }
 
     pub fn delay_us(us: u32) {
-        unsafe { delayMicroseconds(us) }
-    }
-}
-
-#[cfg(not(target_os = "none"))]
-mod platform {
-    pub use crate::sim::pins::{read, set_open_drain, write};
-
-    unsafe extern "C" {
-        fn sim_advance_us(us: u64);
-    }
-
-    pub fn delay_us(us: u32) {
-        unsafe { sim_advance_us(u64::from(us)) }
+        unsafe { ffi::delayMicroseconds(us) }
     }
 }
 

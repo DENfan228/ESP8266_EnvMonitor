@@ -4,6 +4,4 @@
 .vscode/launch.json
 .vscode/ipch
 /target
-compile_commands.json
-.clangd
 .cache/

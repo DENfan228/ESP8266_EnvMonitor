@@ -1,35 +1,40 @@
 # ESP8266 Environment Monitor
 
 Battery-powered temperature and humidity monitor built on a NodeMCU (ESP8266),
-with firmware written in Rust using [Embassy](https://embassy.dev).
+with firmware written entirely in Rust using [Embassy](https://embassy.dev).
 Every wake-up it reads a DHT22, shows the values on two 128x32 OLEDs, sends
 them to a web server over Wi-Fi, and goes back to deep sleep.
 
-> **Status:** the firmware logic is tested in a simulator (see
-> [Tests](#tests)), but it has not yet been built for the ESP8266 or run on
-> hardware. Expect to fix build issues on the first attempt; see
-> [Troubleshooting](#troubleshooting).
+There is no C or C++ source in this repository. The firmware calls the C APIs
+of the Arduino core, Espressif's NONOS SDK and lwIP directly from Rust; those
+come in as prebuilt dependencies through PlatformIO. (The ESP8266's Wi-Fi only
+exists as Espressif's closed binary libraries, so some compiled C always
+remains under the firmware.)
+
+> **Status:** the firmware builds and links for the ESP8266, and its logic is
+> tested in a simulator, but it has not been run on hardware yet. The SDK and
+> lwIP struct layouts and call sequences follow the headers and the Arduino
+> core's own usage, which only a real board can fully confirm.
 
 ## Project layout
 
 | Path | Purpose |
 |---|---|
-| `src/lib.rs` | Firmware logic: Wi-Fi with access-point caching, sensor reading, displays, HTTP upload, deep sleep |
-| `src/runtime.rs` | Embassy executor run loop and panic handler |
-| `src/arduino.rs` | Critical sections and the Embassy time driver, implemented on the Arduino core |
-| `src/devices.rs` | DHT22 and SSD1306 OLED drivers in Rust (`dht-sensor`, `ssd1306` and `embedded-graphics` crates) |
+| `src/lib.rs` | Firmware logic: Wi-Fi with access-point caching, sensor reading, displays, HTTP upload, deep sleep; the Arduino `setup()`/`loop()` entry points |
+| `src/wifi.rs` | Wi-Fi station mode on the NONOS SDK (the calls `WiFi.begin()` makes) |
+| `src/http.rs` | HTTP GET on lwIP's raw TCP API, async on Embassy |
+| `src/system.rs` | Serial output, RTC memory, deep sleep |
+| `src/devices.rs` | DHT22 and SSD1306 OLED drivers (`dht-sensor`, `ssd1306` and `embedded-graphics` crates) |
 | `src/gpio.rs`, `src/i2c.rs` | Open-drain GPIO pins, delays and a bit-banged I²C master as `embedded-hal` types |
-| `src/sim/` | Host only: pin-level models of the DHT22 and the OLEDs (with their I²C bus) for the tests |
-| `src/ffi.rs` | Rust declarations of the C functions in `rust_shim.cpp` |
-| `src/rust_shim.cpp` | Thin C++ bridge to the Arduino core for Wi-Fi, HTTP and system calls, and the Arduino `setup()` entry point |
-| `Cargo.toml`, `rust-toolchain.toml` | Rust crate and toolchain settings |
-| `build.rs` | On the host only: compiles the simulator and `rust_shim.cpp` and links them into the crate |
+| `src/runtime.rs` | Embassy executor run loop and panic handler |
+| `src/arduino.rs` | Embassy time driver, interrupt masking, atomic helpers |
+| `src/ffi.rs` | Declarations of the C functions and structs the firmware uses |
+| `src/sim/` | Host only: the simulator (defines those C functions over a simulated world) |
+| `tests/` | Tests that run the firmware in the simulator |
+| `sim/main.rs`, `sim/bench.sh` | Benchmark runner and script |
 | `xtensa-esp8266-none-elf.json` | Custom Rust target for the ESP8266 |
-| `tests/` | Tests that run whole wake cycles in the simulator |
-| `sim/` | Simulator: a fake Arduino core and libraries over a modeled world (Wi-Fi, sensor, displays, timing, current draw), plus the benchmark |
-| `legacy/main.cpp` | The original C++ firmware, kept for comparison in the benchmark |
-| `Makefile`, `build.ps1` | Build entry points (macOS/Linux and Windows): build the crate, prepare it for linking, run PlatformIO |
-| `platformio.ini` | PlatformIO board, framework and library settings; links the prepared Rust library |
+| `Makefile`, `build.ps1` | Build entry points (macOS/Linux and Windows) |
+| `platformio.ini` | Board and Arduino core; links the Rust library |
 
 ## Hardware
 
@@ -44,13 +49,16 @@ The D0 → RST wire is required: deep sleep wakes the chip by pulsing D0, and
 without the wire the board never wakes up. Disconnect it while flashing if
 uploads fail.
 
+The pins are driven open-drain, so the DHT22 and OLED modules need their
+usual pull-up resistors (most modules have them).
+
 ## Configuration
 
-The Wi-Fi credentials, server URL and sleep interval are constants at the top
-of `src/lib.rs`: `SSID`, `PASSWORD`, `SERVER` and `SLEEP_US`.
+The Wi-Fi credentials, server and sleep interval are constants at the top of
+`src/lib.rs`: `SSID`, `PASSWORD`, `SERVER_HOST`, `SERVER_PATH` and `SLEEP_US`.
 
-The server receives `GET <SERVER>?t=<temperature>&h=<humidity>`, with both
-values rounded to one decimal place.
+The server receives `GET <SERVER_PATH>?t=<temperature>&h=<humidity>` on port
+80, with both values rounded to one decimal place.
 
 ## Installation
 
@@ -59,7 +67,7 @@ values rounded to one decimal place.
 Install PlatformIO Core, either with `pipx install platformio` or by
 installing the PlatformIO extension for VS Code. PlatformIO downloads the
 ESP8266 GCC toolchain and the Arduino core on the first build. No Arduino
-libraries are needed: the sensor and display drivers are Rust crates.
+libraries are used.
 
 ### 2. Rust and the Espressif toolchain
 
@@ -76,61 +84,39 @@ espup install --targets esp32
 ```
 
 The `--targets esp32` argument is only there because espup has no ESP8266
-option. What this project needs is the `esp` Rust toolchain and its
-`rust-src` component, which espup installs either way. `rust-toolchain.toml`
-selects that toolchain automatically, so you don't need `+esp` or to source
-`export-esp.sh`.
-
-Check that the toolchain is installed:
+option; what this project needs is the `esp` toolchain and its `rust-src`
+component, which espup installs either way. `rust-toolchain.toml` selects it
+automatically, so you don't need `+esp` or `export-esp.sh`.
 
 ```sh
 rustup toolchain list    # should include "esp"
 ```
 
-## Building and flashing
+The tests and the benchmark only need stable Rust (and, for the benchmark, a
+C++ compiler and git to build the original firmware).
 
-Build through `make` (macOS/Linux) or `build.ps1` (Windows), not `pio run`
-on its own: PlatformIO only links the Rust library, so the library has to be
-built first.
+## Building and flashing
 
 | Task | macOS / Linux | Windows (PowerShell) |
 |---|---|---|
 | Build | `make` | `.\build.ps1` |
 | Build and flash over USB | `make upload` | `.\build.ps1 upload` |
 | Serial log (115200 baud) | `make monitor` | `.\build.ps1 monitor` |
-| Clean | `make clean` | `.\build.ps1 clean` |
-| Set up clangd (editor) | `make compiledb` | `.\build.ps1 compiledb` |
 | Run the tests | `make test` | `.\build.ps1 test` |
 | Benchmark against the original firmware | `make bench` | — (use WSL or Git Bash) |
-| Build only the Rust library | `make rust` | — |
+| Clean | `make clean` | `.\build.ps1 clean` |
 
-The first build runs `pio pkg install` to fetch the ESP8266 GCC toolchain,
-because its `ar` is needed to prepare the Rust library. If PowerShell refuses
-to run the script, allow local scripts once with
+Build through `make` or `build.ps1`, not `pio run` alone: they build the Rust
+library first, which PlatformIO then links. The first build runs
+`pio pkg install` to fetch the ESP8266 GCC toolchain. If PowerShell refuses to
+run the script, allow local scripts once with
 `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
 ## Editor setup (VS Code)
 
-The C++ shim only compiles with the ESP8266 toolchain, so an editor using
-clangd (for example the VS Code clangd extension) shows errors such as
-`'Arduino.h' file not found` until it knows the build flags. Run:
-
-```sh
-make compiledb            # Windows: .\build.ps1 compiledb
-```
-
-This writes `compile_commands.json` and `.clangd` (both ignored by git, since
-they contain paths on your machine). Then restart clangd: in VS Code, run
-**clangd: Restart language server** from the command palette. Re-run it after
-changing `platformio.ini` or the library list.
-
-clang can't target Xtensa, so `.clangd` makes it parse the code as 32-bit ARM
-with the ESP8266 GCC headers. That is accurate enough for navigation and
-errors, but the PlatformIO build is the source of truth.
-
-For the Rust code, use the rust-analyzer extension. `.vscode/settings.json`
-makes it analyze with stable Rust on the host, the same way the tests build
-the crate, so it works without the `esp` toolchain.
+Use the rust-analyzer extension. `.vscode/settings.json` makes it analyze the
+crate with stable Rust on the host, the way the tests build it, so it works
+with or without the `esp` toolchain.
 
 ## Tests
 
@@ -138,43 +124,49 @@ the crate, so it works without the `esp` toolchain.
 make test                 # Windows: .\build.ps1 test
 ```
 
-The tests need only stable Rust and a C++ compiler; no board and no `esp`
-toolchain. On the host, `build.rs` compiles the simulator in `sim/` together
-with the real `src/rust_shim.cpp`, so the tests exercise the same Rust code and
-the same shim as the firmware, against a fake Arduino core with a virtual
-clock. A whole wake cycle runs in about a millisecond.
+On the host, `src/sim` defines the same C functions the firmware calls on the
+ESP8266 (Arduino core, NONOS SDK, lwIP) over a simulated world with a virtual
+clock: an access point, a DNS and HTTP server, RTC memory, and pin-level models
+of the DHT22 and of the OLEDs with their I²C bus. The firmware runs unchanged:
+the same Rust code, the same FFI calls and callbacks, the same drivers. A whole
+wake cycle runs in about a millisecond.
 
 | File | Covers |
 |---|---|
-| `tests/wake_cycle.rs` | Whole wake cycles: scan vs cached access point, Wi-Fi overlapping the sensor warm-up, stale cache fallback, timeouts, no network, failed sensor reads, server errors, upload URL, radio and OLEDs off before sleep |
+| `tests/wake_cycle.rs` | Whole wake cycles: scan vs cached access point, Wi-Fi overlapping the sensor warm-up, stale cache fallback, Wi-Fi timeouts, no network, failed sensor reads, server errors, radio and OLEDs off before sleep |
+| `tests/http.rs` | The lwIP HTTP client: request path and Host, status codes, closing the connection, the 5 s timeout |
 | `tests/wifi_cache.rs` | CRC-32 and the access-point cache in RTC memory: round trip, clearing, corruption |
 | `tests/display.rs` | What the OLEDs show (compared pixel by pixel with the controller's memory), including rounding, negative values, failed reads and power-save mode |
 | `tests/dht22.rs` | The DHT22 driver against the sensor's single-wire protocol: values, negative temperatures, range limits, no answer, read duration |
 
-The simulator's default scenario: the access point is on channel 6; a full
-scan, association and DHCP take 3 s together; a cached channel and BSSID skip
-the 2 s scan; HTTP takes 0.4 s; the sensor reads 21.5 °C and 48.2 %. Tests
-change it through the `sim_*` functions in `sim/world.h`.
+The default scenario: the access point is on channel 6; scanning, association
+and DHCP take 3 s together, and a cached channel and BSSID skip the 2 s scan;
+the HTTP request takes 0.4 s; the sensor reads 21.5 °C and 48.2 %. Tests change
+it through the functions in `envmonitor::sim`.
 
 ## Simulator benchmark
 
 No emulator runs ESP8266 firmware or models its power use, so `make bench`
-compares builds in the simulator instead. It runs 20 wake cycles each of the
-original C++ firmware (`legacy/main.cpp`, compiled unchanged against the fake
-Arduino core) and the Rust firmware (through `rust_shim.cpp`), keeping RTC
-memory between cycles like real deep sleep, and estimates battery life from
-the timing and current model in `sim/model.h`:
+compares builds in simulators instead: 20 wake cycles each, keeping RTC memory
+between cycles like real deep sleep, with battery life estimated from a timing
+and current model.
+
+- **original**: the original C++ firmware, compiled unchanged against a fake
+  Arduino core in C++. Neither is in the working tree: `make bench` extracts
+  them from the commit tagged `legacy-baseline` into `target/` and builds
+  them there.
+- **rust**: this firmware on `src/sim`, which uses the same model.
 
 ```
 NodeMCU as built (board draws ~10 mA asleep, plus any OLEDs left lit)
 build        awake (ms)    awake (mA·s)  cycle (mA·s)       avg (mA)  battery (d)
 original           5525            331.1          931.1          26.21          2.7
-rust               2569            211.5          511.5          15.71          4.5
+rust               2569            210.5          510.5          15.67          4.5
 
 Bare ESP-12F, no OLEDs (only the ESP8266 draws current asleep)
 build        awake (ms)    awake (mA·s)  cycle (mA·s)       avg (mA)  battery (d)
 original           5525            275.9          276.5           7.78          9.1
-rust               2569            185.8          186.4           5.72         12.4
+rust               2569            184.9          185.5           5.69         12.4
 ```
 
 The Rust firmware is awake for half as long and uses about a third less
@@ -185,45 +177,44 @@ scan. On a NodeMCU the bigger win is switching the OLEDs off during sleep
 to the board's own ~10 mA for all of it. On bare hardware without OLEDs, the
 shorter wake alone gives about a third more battery life.
 
-The battery estimate uses
-`days = capacity × usable / average current / 24`, where `usable` (0.85 by
-default) accounts for regulator losses and the battery's discharge curve.
-
-These are model estimates, not measurements: compare the builds with each
-other, not with a real battery. Tune the model with `CYCLES`, `BATTERY_MAH`, `USABLE` and
-the `SIM_*` variables documented in `sim/bench.sh` and `sim/main.cpp`, e.g.
-`SIM_DHCP_MS=1500 make bench`.
+The battery estimate is `days = capacity × usable / average current / 24`,
+where `usable` (0.85 by default) accounts for regulator losses and the
+battery's discharge curve. These are model estimates, not measurements:
+compare the builds with each other, not with a real battery. Tune them with
+`CYCLES`, `BATTERY_MAH`, `USABLE` and the `SIM_*` variables in `sim/main.rs`,
+e.g. `SIM_DHCP_MS=1500 make bench`.
 
 ## How it works
 
+- **No C/C++ of our own.** Rust exports the Arduino entry points `setup()`
+  and `loop()` and calls C functions directly: the SDK for Wi-Fi
+  (`wifi_station_set_config_current`, `wifi_station_connect`, the event
+  callback), RTC memory and deep sleep; lwIP for DNS and TCP; the core for
+  pins, delays and the UART. PlatformIO compiles the Arduino core and links;
+  since it won't run without a source file of its own, `make` gives it an
+  empty placeholder in `target/pio`.
 - **Custom target.** Rust has no built-in ESP8266 target, so
   `xtensa-esp8266-none-elf.json` defines one (LLVM CPU `esp8266`), and the
   build compiles `core` from source for it (`-Z build-std=core`).
-- **No compare-and-swap.** The ESP8266 CPU has no atomic compare-and-swap
-  instructions, so the target spec disables them and Embassy falls back to
-  critical sections. `src/arduino.rs` implements those by masking interrupts.
-- **Embassy on the Arduino core.** `src/arduino.rs` provides the time driver
-  (backed by `micros64()`) and `src/runtime.rs` a run loop for Embassy's raw
-  executor. When no task is ready, the loop calls `delay()`, which hands
-  control back to the SDK so Wi-Fi and the watchdog keep running.
-- **Sensor and displays in Rust.** `src/gpio.rs` drives open-drain pins by
-  calling the Arduino core's C functions (`pinMode`, `digitalWrite`,
-  `digitalRead`, `delayMicroseconds`) directly, so no shim is involved.
-  `src/i2c.rs` bit-bangs I²C on top of them for the OLEDs. The DHT22 read
-  masks interrupts for its ~5 ms because the sensor's pulses are only
-  26–70 µs long. The OLED text uses embedded-graphics' built-in fonts (6x10
-  and 10x20) instead of the original u8g2 fonts.
-- **FFI.** The crate is compiled as a static library (`no_std` on the
-  ESP8266; on the host it uses `std` so the tests can link it). `src/rust_shim.cpp`
-  exposes Wi-Fi, HTTP and system functions as `extern "C"`.
-  Arduino's `setup()` calls `envmonitor_main()` in Rust, which never returns:
-  it ends in deep sleep. When the board gets an IP address, the Wi-Fi "got IP"
-  callback signals Rust.
+- **No compare-and-swap.** The ESP8266 CPU has no atomic compare-and-swap,
+  so the target spec disables it and Embassy falls back to critical sections,
+  which `src/arduino.rs` implements by masking interrupts (`rsil 15`). LLVM
+  still emits calls for plain atomic loads and stores; `src/arduino.rs`
+  provides them, since aligned accesses are atomic on this single-core chip.
+- **Embassy on the Arduino core.** The time driver uses `micros64()`, and the
+  executor's run loop calls `delay()` when no task is ready, which hands
+  control back to the SDK so Wi-Fi and the watchdog keep running. lwIP and
+  Wi-Fi callbacks only record what happened and wake the waiting task.
+- **Sensor and displays.** `src/gpio.rs` drives open-drain pins through the
+  core's `pinMode`/`digitalWrite`/`digitalRead`, and `src/i2c.rs` bit-bangs
+  I²C for the OLEDs. The DHT22 read masks interrupts for its ~5 ms because the
+  sensor's pulses are only 26–70 µs long. The OLED text uses
+  embedded-graphics' built-in fonts (6x10 and 10x20).
 - **Code in flash.** The Arduino linker script places code in flash only for
   files named `*.c.o` / `*.cpp.o`; everything else goes into the 32 KB IRAM.
-  The build therefore unpacks the Rust library, renames its objects to `*.c.o`
-  and repacks it as `target/flash/libenvmonitor_flash.a`, which
-  `platformio.ini` links with `-lenvmonitor_flash`.
+  The build unpacks the Rust library, renames its objects to `*.c.o` and
+  repacks it as `target/flash/libenvmonitor_flash.a`, which `platformio.ini`
+  links.
 
 ## Power usage
 
@@ -235,15 +226,15 @@ Each wake cycle is kept short:
   cached in RTC memory, which survives deep sleep. The next wake connects
   straight to that access point without scanning. If it doesn't answer within
   5 s, the firmware does a full scan instead.
-- `WiFi.persistent(false)` stops the firmware rewriting the Wi-Fi config to
-  flash on every boot.
-- The Wi-Fi connection gives up after 10 s and HTTP requests after 5 s.
-- The serial log reports how long the connection and the whole wake took.
+- The Wi-Fi config is set with `wifi_station_set_config_current`, so it's
+  never written to flash.
+- The Wi-Fi connection gives up after 10 s and the HTTP request after 5 s.
 - `DISPLAYS_OFF_DURING_SLEEP` (on by default, in `src/lib.rs`) puts both
   OLEDs in power-save mode before deep sleep; lit, they keep drawing current
   the whole time. The trade-off: the reading is only visible while the device
   is awake (2–3 s of every ~32 s cycle). Set it to `false` to keep the screens
   on.
+- The serial log reports how long the connection and the whole wake took.
 
 Bigger savings need decisions or hardware changes:
 
@@ -257,46 +248,40 @@ Bigger savings need decisions or hardware changes:
 - **Sensor.** An I²C sensor (SHT31, AHT20, BME280) reads almost instantly
   instead of needing the DHT22's 2 s warm-up.
 
-## Removing the remaining C++
+## Removing the Arduino core too
 
-What's left in C++ is `src/rust_shim.cpp`: Wi-Fi, HTTP, RTC memory, deep
-sleep and the startup entry point, all on top of the Arduino core. The
-ESP8266's Wi-Fi radio and MAC exist only as Espressif's closed binary
-libraries (libpp, libnet80211, libwpa, libphy, libmain), so some compiled C
-always stays. The realistic goal is no C/C++ *source* in this repo. The
-options, researched in December 2026:
-
-1. **Keep the shim** (current). Low effort and low risk.
-2. **Rust on the NONOS SDK blobs, keeping lwIP as a prebuilt library.** Rust
-   provides what the Arduino core provides today: the startup sequence
-   (`user_init`, RF calibration sector, PHY init data), the heap functions
-   the blobs call (`pvPortMalloc` and friends), and the glue to the SDK's
-   timer/task callback model. Rough estimate: 2–4 weeks, medium-to-high
-   risk. No open-source project does this today.
-3. **As option 2, with smoltcp instead of lwIP**, by porting the ~800-line
-   link layer the Arduino core uses
-   ([esp82xx-nonos-linklayer](https://github.com/d-a-v/esp82xx-nonos-linklayer))
-   to Rust. Only Espressif's blobs remain C. Another 2–4 weeks; high risk,
-   no prior art.
-
-The existing Rust ESP8266 crates are all stale: `esp8266-hal` is archived
-(2024), `xtensa-lx-rt` dropped ESP8266 support in 0.17, and espflash dropped
-it in 3.0. ESP8266_RTOS_SDK has no Rust support and keeps FreeRTOS in C.
+The firmware still builds on the Arduino core (as a dependency) for startup,
+the heap, lwIP and the SDK glue. Replacing it with Rust means providing the
+startup sequence (`user_init`, RF calibration sector, PHY init data), the heap
+functions the SDK libraries call (`pvPortMalloc` and friends) and the SDK's
+timer/task callback model, while linking lwIP as a prebuilt library: roughly
+2–4 weeks, medium-to-high risk, no prior art. Replacing lwIP with smoltcp
+(by porting the [esp82xx-nonos-linklayer](https://github.com/d-a-v/esp82xx-nonos-linklayer)
+glue) would add another 2–4 weeks. The existing Rust ESP8266 crates are all
+stale: `esp8266-hal` is archived (2024), `xtensa-lx-rt` dropped ESP8266
+support in 0.17, and espflash dropped it in 3.0.
 
 ## Troubleshooting
 
 - **`toolchain 'esp' is not installed`**: run `espup install --targets esp32`
   (installation step 2).
-- **Errors about the target JSON** (unknown or invalid fields): the target
-  spec format changes between Rust releases. Compare
-  `xtensa-esp8266-none-elf.json` with the output of
+- **`.json target specs require -Zjson-target-spec`**: build through `make` /
+  `build.ps1`, which pass it.
+- **Errors about the target JSON** (unknown fields, data layout mismatch):
+  the target spec format changes between Rust releases. Compare
+  `xtensa-esp8266-none-elf.json` with
   `rustc +esp -Z unstable-options --print target-spec-json --target xtensa-esp32-none-elf`
-  and copy over any renamed fields, keeping `"cpu": "esp8266"` and
-  `"atomic-cas": false`.
+  and copy over renamed fields or the new `data-layout`, keeping
+  `"cpu": "esp8266"` and `"atomic-cas": false`.
+- **`undefined reference to __atomic_load_4`** (or similar): a new atomic
+  width is in use; add it to the `atomics` module in `src/arduino.rs`.
 - **`section .text1 will not fit in region iram1_0_seg`**: Rust code ended up
   in IRAM. Check that `target/flash/objects` contains `*.c.o` files.
-- **`cannot find -lenvmonitor_flash`**: the Rust library wasn't built. Run
-  `make` / `.\build.ps1` instead of `pio run`.
+- **`cannot find -lenvmonitor_flash`** or **`Nothing to build`**: the Rust
+  library or the placeholder wasn't built. Run `make` / `.\build.ps1` instead
+  of `pio run`.
+- **`make bench` can't find `legacy-baseline`**: fetch the tag
+  (`git fetch --tags`); the original firmware is built from it.
 - **Board doesn't wake from deep sleep**: check the D0 → RST wire.
 - **Wi-Fi never connects**: check the credentials. The ESP8266 supports
   2.4 GHz networks only.

@@ -1,5 +1,7 @@
-//! Routes the firmware's pin reads and writes to the device models.
+//! The Arduino core's pin functions, routed to the device models. The pin
+//! numbers are GPIO numbers, as on the ESP8266.
 
+use std::ffi::c_int;
 use std::sync::{Mutex, MutexGuard};
 
 use super::dht22::Dht22Model;
@@ -42,9 +44,13 @@ pub(super) fn display_frame(display: usize) -> Frame {
     board().as_ref().unwrap().buses[display].2.controller.frame.clone()
 }
 
-pub fn set_open_drain(_pin: u8) {}
+/// All pins act as open drain, which is how the firmware configures them.
+#[unsafe(no_mangle)]
+pub extern "C" fn pinMode(_pin: u8, _mode: u8) {}
 
-pub fn write(pin: u8, high: bool) {
+#[unsafe(no_mangle)]
+pub extern "C" fn digitalWrite(pin: u8, value: u8) {
+    let high = value != 0;
     let mut guard = board();
     let board = guard.as_mut().unwrap();
     board.driven_low[pin as usize] = !high;
@@ -61,7 +67,12 @@ pub fn write(pin: u8, high: bool) {
     }
 }
 
-pub fn read(pin: u8) -> bool {
+#[unsafe(no_mangle)]
+pub extern "C" fn digitalRead(pin: u8) -> c_int {
+    c_int::from(line_high(pin))
+}
+
+fn line_high(pin: u8) -> bool {
     let guard = board();
     let board = guard.as_ref().unwrap();
 

@@ -3,8 +3,7 @@
     // for the documentation about the extensions.json format
     "recommendations": [
         "platformio.platformio-ide",
-        "rust-lang.rust-analyzer",
-        "llvm-vs-code-extensions.vscode-clangd"
+        "rust-lang.rust-analyzer"
     ],
     "unwantedRecommendations": [
         "ms-vscode.cpptools-extension-pack",
