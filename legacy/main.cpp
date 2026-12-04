@@ -5,23 +5,23 @@
 #include <ESP8266HTTPClient.h>
 #include <WiFiClient.h>
 
-// Налаштування Wi-Fi та сервера
+// Wi-Fi and server settings
 const char* ssid = "test_qubik";
 const char* password = "12345678";
 String serverName = "http://DENfan.pythonanywhere.com/update";
 
-// Датчик DHT22 на D6
+// DHT22 sensor on D6
 #define DHTPIN D6
 #define DHTTYPE DHT22
 DHT dht(DHTPIN, DHTTYPE);
 
-// Дисплей 1 (Температура, 128x32): SCL = D7, SDA = D5
+// Display 1 (temperature, 128x32): SCL = D7, SDA = D5
 U8G2_SSD1306_128X32_UNIVISION_F_SW_I2C displayTemp(U8G2_R0, /* clock=*/ D7, /* data=*/ D5, U8X8_PIN_NONE);
 
-// Дисплей 2 (Вологість, 128x32): SCL = D2, SDA = D1
+// Display 2 (humidity, 128x32): SCL = D2, SDA = D1
 U8G2_SSD1306_128X32_UNIVISION_F_SW_I2C displayHum(U8G2_R0, /* clock=*/ D2, /* data=*/ D1, U8X8_PIN_NONE);
 
-// Функція виводу даних на обидва екрани
+// Show the reading on both displays
 void updateDisplays(float t, float h) {
   char tempStr[16];
   char humStr[16];
@@ -38,13 +38,13 @@ void updateDisplays(float t, float h) {
     snprintf(humStr, sizeof(humStr), "H: %.1f %%", h);
   }
 
-  // Екран 1: Температура (D5/D7)
+  // Display 1: temperature (D5/D7)
   displayTemp.clearBuffer();
   displayTemp.setFont(u8g2_font_logisoso16_tf);
   displayTemp.drawStr(0, 26, tempStr);
   displayTemp.sendBuffer();
 
-  // Екран 2: Вологість (D1/D2)
+  // Display 2: humidity (D1/D2)
   displayHum.clearBuffer();
   displayHum.setFont(u8g2_font_logisoso16_tf);
   displayHum.drawStr(0, 26, humStr);
@@ -55,11 +55,11 @@ void setup() {
   Serial.begin(115200);
   dht.begin();
 
-  // Ініціалізація екранів
+  // Initialize the displays
   displayTemp.begin();
   displayHum.begin();
 
-  // Стартова індикація на екранах
+  // Initial status on the displays
   displayTemp.clearBuffer();
   displayTemp.setFont(u8g2_font_6x10_tf);
   displayTemp.drawStr(0, 18, "Connecting WiFi...");
@@ -70,15 +70,15 @@ void setup() {
   displayHum.drawStr(0, 18, "Reading DHT22...");
   displayHum.sendBuffer();
 
-  delay(2000); // Даємо датчику час на зчитування
+  delay(2000); // Give the sensor time to take a reading
 
   float h = dht.readHumidity();
   float t = dht.readTemperature();
 
-  // Оновлюємо покази на екранах
+  // Update the displays
   updateDisplays(t, h);
 
-  // Підключення до Wi-Fi
+  // Connect to Wi-Fi
   Serial.println();
   Serial.print("Connecting to WiFi: ");
   Serial.println(ssid);
@@ -91,7 +91,7 @@ void setup() {
     attempts++;
   }
 
-  // Відправка HTTP GET запиту на PythonAnywhere
+  // Send the HTTP GET request to PythonAnywhere
   if (WiFi.status() == WL_CONNECTED && !isnan(t) && !isnan(h)) {
     WiFiClient client;
     HTTPClient http;
@@ -118,9 +118,9 @@ void setup() {
   WiFi.disconnect();
 
   Serial.println("Going to deep sleep for 30s...");
-  ESP.deepSleep(30e6); // 30 секунд глибокого сну
+  ESP.deepSleep(30e6); // 30 seconds of deep sleep
 }
 
 void loop() {
-  // При Deep Sleep вся логіка виконується в setup()
+  // With deep sleep, all the logic runs in setup()
 }
