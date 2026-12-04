@@ -37,6 +37,7 @@ fn override_ma(name: &str, field: &mut f64) {
 
 fn main() {
     let mut model = sim::Model::default();
+
     override_ms("SIM_SCAN_MS", &mut model.scan_us);
     override_ms("SIM_ASSOCIATE_MS", &mut model.associate_us);
     override_ms("SIM_DHCP_MS", &mut model.dhcp_us);
@@ -44,6 +45,7 @@ fn main() {
     override_ma("SIM_RADIO_MA", &mut model.radio_ma);
     override_ma("SIM_OLED_MA", &mut model.oled_ma);
     override_ma("SIM_SLEEP_MA", &mut model.sleep_ma);
+
     if let Some(ms) = env_f64("SIM_HTTP_MS") {
         let total = (ms * 1000.0) as u64;
         model.http_us = total.saturating_sub(model.dns_us + model.tcp_connect_us);
@@ -51,9 +53,11 @@ fn main() {
 
     sim::set_base_model(model);
     sim::reset();
+
     if env::var("SIM_AP").as_deref() == Ok("0") {
         sim::set_access_point(false, 0, [0; 6]);
     }
+
     sim::set_serial_echo(env::var_os("SIM_VERBOSE").is_some());
 
     let rtc_file = env::var_os("SIM_RTC_FILE");
@@ -81,6 +85,7 @@ fn main() {
         if let Some(path) = &rtc_file {
             let _ = fs::write(path, sim::rtc_user_memory());
         }
+
         process::exit(0);
     });
 

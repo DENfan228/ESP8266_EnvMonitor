@@ -57,6 +57,7 @@ fn update(f: impl FnOnce(&mut State)) {
             f(state);
         }
     });
+
     CHANGED.signal(());
 }
 
@@ -64,9 +65,11 @@ fn update(f: impl FnOnce(&mut State)) {
 async fn wait_for<T>(mut check: impl FnMut(&State) -> Option<T>) -> T {
     loop {
         let found = critical_section::with(|cs| STATE.borrow_ref(cs).as_ref().and_then(&mut check));
+
         if let Some(found) = found {
             return found;
         }
+
         CHANGED.wait().await;
     }
 }
@@ -76,9 +79,12 @@ pub async fn get(host: &str, path: &str) -> Result<u16, Error> {
     critical_section::with(|cs| *STATE.borrow_ref_mut(cs) = Some(State::default()));
     CHANGED.reset();
 
-    let result = with_timeout(TIMEOUT, request(host, path)).await.unwrap_or(Err(Error::Timeout));
+    let result = with_timeout(TIMEOUT, request(host, path))
+        .await
+        .unwrap_or(Err(Error::Timeout));
 
-    let pcb = critical_section::with(|cs| STATE.borrow_ref_mut(cs).take().map_or(0, |state| state.pcb));
+    let pcb =
+        critical_section::with(|cs| STATE.borrow_ref_mut(cs).take().map_or(0, |state| state.pcb));
     if pcb != 0 {
         close(pcb as *mut TcpPcb);
     }
@@ -93,6 +99,7 @@ async fn request(host: &str, path: &str) -> Result<u16, Error> {
     if pcb.is_null() {
         return Err(Error::OutOfMemory);
     }
+
     update(|state| state.pcb = pcb as usize);
 
     unsafe {
@@ -112,13 +119,25 @@ async fn request(host: &str, path: &str) -> Result<u16, Error> {
     }
 
     let mut request = String::<256>::new();
-    write!(request, "GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: ESP8266\r\nConnection: close\r\n\r\n")
-        .map_err(|_| Error::TooLong)?;
+    write!(
+        request,
+        "GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: ESP8266\r\nConnection: close\r\n\r\n"
+    )
+    .map_err(|_| Error::TooLong)?;
 
-    let err = unsafe { ffi::tcp_write(pcb, request.as_ptr().cast(), request.len() as u16, ffi::TCP_WRITE_FLAG_COPY) };
+    let err = unsafe {
+        ffi::tcp_write(
+            pcb,
+            request.as_ptr().cast(),
+            request.len() as u16,
+            ffi::TCP_WRITE_FLAG_COPY,
+        )
+    };
+
     if err != ffi::ERR_OK {
         return Err(Error::Tcp(err));
     }
+
     unsafe { ffi::tcp_output(pcb) };
 
     wait_for(|state| {
@@ -142,7 +161,12 @@ async fn resolve(host: &str) -> Result<IpAddr, Error> {
 
     let mut address = IpAddr::default();
     let err = unsafe {
-        ffi::dns_gethostbyname(name.as_ptr().cast(), &mut address, on_dns_found, core::ptr::null_mut())
+        ffi::dns_gethostbyname(
+            name.as_ptr().cast(),
+            &mut address,
+            on_dns_found,
+            core::ptr::null_mut(),
+        )
     };
 
     match err {
@@ -159,6 +183,7 @@ fn close(pcb: *mut TcpPcb) {
         ffi::tcp_arg(pcb, core::ptr::null_mut());
         ffi::tcp_recv(pcb, None);
         ffi::tcp_err(pcb, None);
+
         if ffi::tcp_close(pcb) != ffi::ERR_OK {
             ffi::tcp_abort(pcb);
         }
@@ -187,7 +212,12 @@ unsafe extern "C" fn on_connected(_arg: *mut c_void, _pcb: *mut TcpPcb, err: ffi
     ffi::ERR_OK
 }
 
-unsafe extern "C" fn on_recv(_arg: *mut c_void, pcb: *mut TcpPcb, p: *mut Pbuf, _err: ffi::Err) -> ffi::Err {
+unsafe extern "C" fn on_recv(
+    _arg: *mut c_void,
+    pcb: *mut TcpPcb,
+    p: *mut Pbuf,
+    _err: ffi::Err,
+) -> ffi::Err {
     if p.is_null() {
         update(|state| state.closed = true);
         return ffi::ERR_OK;
@@ -195,7 +225,8 @@ unsafe extern "C" fn on_recv(_arg: *mut c_void, pcb: *mut TcpPcb, p: *mut Pbuf, 
 
     let total = unsafe { (*p).tot_len };
     let mut chunk = [0u8; 32];
-    let copied = unsafe { ffi::pbuf_copy_partial(p, chunk.as_mut_ptr().cast(), chunk.len() as u16, 0) };
+    let copied =
+        unsafe { ffi::pbuf_copy_partial(p, chunk.as_mut_ptr().cast(), chunk.len() as u16, 0) };
 
     // Only the start of the response matters; acknowledge all of it.
     unsafe {
@@ -205,7 +236,9 @@ unsafe extern "C" fn on_recv(_arg: *mut c_void, pcb: *mut TcpPcb, p: *mut Pbuf, 
 
     update(|state| {
         let room = state.status_line.capacity() - state.status_line.len();
-        let _ = state.status_line.extend_from_slice(&chunk[..usize::from(copied).min(room)]);
+        let _ = state
+            .status_line
+            .extend_from_slice(&chunk[..usize::from(copied).min(room)]);
     });
 
     ffi::ERR_OK
@@ -226,7 +259,10 @@ mod tests {
     #[test]
     fn parses_the_status_code() {
         assert_eq!(parse_status(b"HTTP/1.1 200 OK\r\n"), Some(200));
-        assert_eq!(parse_status(b"HTTP/1.0 503 Service Unavailable\r\nServer"), Some(503));
+        assert_eq!(
+            parse_status(b"HTTP/1.0 503 Service Unavailable\r\nServer"),
+            Some(503)
+        );
     }
 
     #[test]

@@ -21,7 +21,10 @@ pub use frame::Frame;
 pub use world::Model;
 
 use crate::drivers::display::{Display, Font, draw_text};
-use crate::platform::ffi::{EVENT_STAMODE_CONNECTED, EVENT_STAMODE_GOT_IP, EventInfo, StaModeConnected, SystemEvent, WifiEventHandler};
+use crate::platform::ffi::{
+    EVENT_STAMODE_CONNECTED, EVENT_STAMODE_GOT_IP, EventInfo, StaModeConnected, SystemEvent,
+    WifiEventHandler,
+};
 use world::{Event, RTC_USER_OFFSET};
 
 /// Fires a due event: calls the firmware's callback for it.
@@ -36,20 +39,40 @@ fn dispatch(event: Event) {
             });
 
             let ssid_len = ssid.iter().position(|&b| b == 0).unwrap_or(ssid.len()) as u8;
-            let connected = StaModeConnected { ssid, ssid_len, bssid, channel };
-            wifi_event(handler, SystemEvent { event: EVENT_STAMODE_CONNECTED, info: EventInfo { connected } });
+            let connected = StaModeConnected {
+                ssid,
+                ssid_len,
+                bssid,
+                channel,
+            };
+
+            wifi_event(
+                handler,
+                SystemEvent {
+                    event: EVENT_STAMODE_CONNECTED,
+                    info: EventInfo { connected },
+                },
+            );
         }
         Event::WifiGotIp => {
             let handler = world::with(|w| {
                 w.connected = true;
                 w.event_handler
             });
-            wifi_event(handler, SystemEvent { event: EVENT_STAMODE_GOT_IP, info: EventInfo { _size: [0; 10] } });
+
+            wifi_event(
+                handler,
+                SystemEvent {
+                    event: EVENT_STAMODE_GOT_IP,
+                    info: EventInfo { _size: [0; 10] },
+                },
+            );
         }
         Event::DnsFound { found, arg, name } => lwip::dns_found(found, arg, &name),
         Event::TcpConnected { pcb } => lwip::tcp_connected(pcb),
         Event::TcpResponse { pcb } => {
             let status = world::with(|w| w.http_status);
+
             lwip::tcp_deliver(pcb, Some(lwip::response(status)));
             // The server closes right after answering.
             world::with(|w| w.schedule(0, Event::TcpRemoteClosed { pcb }));
@@ -69,7 +92,10 @@ type DeepSleepHook = Box<dyn Fn(u64) + Send>;
 static ON_DEEP_SLEEP: Mutex<Option<DeepSleepHook>> = Mutex::new(None);
 
 fn deep_sleep_started(us: u64) {
-    let hook = ON_DEEP_SLEEP.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let hook = ON_DEEP_SLEEP
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
     if let Some(hook) = hook.as_ref() {
         hook(us);
     }
@@ -128,7 +154,9 @@ pub fn set_serial_echo(echo: bool) {
 
 /// Called with the sleep duration when the firmware enters deep sleep.
 pub fn on_deep_sleep(hook: impl Fn(u64) + Send + 'static) {
-    *ON_DEEP_SLEEP.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Box::new(hook));
+    *ON_DEEP_SLEEP
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Box::new(hook));
 }
 
 // --- RTC memory ---

@@ -30,7 +30,9 @@ impl Board {
 static BOARD: Mutex<Option<Board>> = Mutex::new(None);
 
 fn board() -> MutexGuard<'static, Option<Board>> {
-    let mut board = BOARD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut board = BOARD
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     board.get_or_insert_with(Board::new);
 
     board
@@ -41,7 +43,11 @@ pub(super) fn reset() {
 }
 
 pub(super) fn display_frame(display: usize) -> Frame {
-    board().as_ref().unwrap().buses[display].2.controller.frame.clone()
+    board().as_ref().unwrap().buses[display]
+        .2
+        .controller
+        .frame
+        .clone()
 }
 
 /// All pins act as open drain, which is how the firmware configures them.
@@ -84,6 +90,7 @@ fn line_high(pin: u8) -> bool {
         if pin == *scl {
             return bus.scl_line();
         }
+
         if pin == *sda {
             return bus.sda_line();
         }

@@ -12,7 +12,9 @@ pub struct Dht22 {
 
 impl Dht22 {
     pub fn new() -> Self {
-        Self { pin: Pin::open_drain(D6) }
+        Self {
+            pin: Pin::open_drain(D6),
+        }
     }
 
     /// Returns (temperature °C, relative humidity %); both NaN if the read

@@ -75,6 +75,7 @@ pub fn block_on<T: 'static>(future: impl Future<Output = T> + 'static) -> T {
             *slot.borrow_mut() = Some(future.await);
         })
         .unwrap();
+
     executor.spawner().spawn(token);
 
     loop {

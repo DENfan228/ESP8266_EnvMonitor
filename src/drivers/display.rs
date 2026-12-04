@@ -32,7 +32,8 @@ pub enum Font {
     Large,
 }
 
-type Oled = Ssd1306<I2CInterface<BitbangI2c>, DisplaySize128x32, BufferedGraphicsMode<DisplaySize128x32>>;
+type Oled =
+    Ssd1306<I2CInterface<BitbangI2c>, DisplaySize128x32, BufferedGraphicsMode<DisplaySize128x32>>;
 
 /// Both OLEDs. Display errors (e.g. a disconnected panel) are ignored so they
 /// can't stop the measurement or the upload.
@@ -78,14 +79,21 @@ impl Default for Displays {
 fn oled(scl: u8, sda: u8) -> Oled {
     let interface = I2CDisplayInterface::new(BitbangI2c::new(scl, sda));
 
-    Ssd1306::new(interface, DisplaySize128x32, DisplayRotation::Rotate0).into_buffered_graphics_mode()
+    Ssd1306::new(interface, DisplaySize128x32, DisplayRotation::Rotate0)
+        .into_buffered_graphics_mode()
 }
 
-pub(crate) fn draw_text<D: DrawTarget<Color = BinaryColor>>(target: &mut D, font: Font, y: i32, text: &str) {
+pub(crate) fn draw_text<D: DrawTarget<Color = BinaryColor>>(
+    target: &mut D,
+    font: Font,
+    y: i32,
+    text: &str,
+) {
     let font = match font {
         Font::Small => &FONT_6X10,
         Font::Large => &FONT_10X20,
     };
+
     let style = MonoTextStyle::new(font, BinaryColor::On);
 
     let _ = Text::with_baseline(text, Point::new(0, y), style, Baseline::Alphabetic).draw(target);

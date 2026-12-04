@@ -78,6 +78,7 @@ impl I2cBus {
         if self.in_transfer && self.addressed {
             self.controller.transfer(&self.bytes);
         }
+
         self.in_transfer = false;
     }
 
@@ -85,6 +86,7 @@ impl I2cBus {
         if !self.in_transfer || self.ack_clock {
             return;
         }
+
         self.byte = (self.byte << 1) | sda as u8;
         self.bits += 1;
     }
@@ -93,11 +95,13 @@ impl I2cBus {
         if !self.in_transfer {
             return;
         }
+
         if self.ack_clock {
             self.ack_clock = false;
             self.sda_ack = false;
             return;
         }
+
         if self.bits < 8 {
             return;
         }
@@ -132,7 +136,14 @@ pub(super) struct Ssd1306Model {
 
 impl Ssd1306Model {
     fn new(display: usize) -> Self {
-        Self { display, frame: Frame::default(), columns: (0, 127), pages: (0, 3), column: 0, page: 0 }
+        Self {
+            display,
+            frame: Frame::default(),
+            columns: (0, 127),
+            pages: (0, 3),
+            column: 0,
+            page: 0,
+        }
     }
 
     /// One I²C write: a control byte (0x00 = commands, 0x40 = frame data)
@@ -173,6 +184,7 @@ impl Ssd1306Model {
                 0x26 | 0x27 => 6,
                 _ => 0,
             };
+
             bytes = &rest[arguments.min(rest.len())..];
         }
     }
@@ -181,11 +193,16 @@ impl Ssd1306Model {
     /// moves to the next page, wrapping within the page window.
     fn data(&mut self, bytes: &[u8]) {
         for &byte in bytes {
-            self.frame.set_byte(self.page as usize, self.column as usize, byte);
+            self.frame
+                .set_byte(self.page as usize, self.column as usize, byte);
 
             if self.column >= self.columns.1 {
                 self.column = self.columns.0;
-                self.page = if self.page >= self.pages.1 { self.pages.0 } else { self.page + 1 };
+                self.page = if self.page >= self.pages.1 {
+                    self.pages.0
+                } else {
+                    self.page + 1
+                };
             } else {
                 self.column += 1;
             }

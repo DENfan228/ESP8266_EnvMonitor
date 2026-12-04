@@ -66,10 +66,20 @@ impl Default for Model {
 pub(crate) enum Event {
     WifiConnected,
     WifiGotIp,
-    DnsFound { found: DnsFoundFn, arg: usize, name: CString },
-    TcpConnected { pcb: usize },
-    TcpResponse { pcb: usize },
-    TcpRemoteClosed { pcb: usize },
+    DnsFound {
+        found: DnsFoundFn,
+        arg: usize,
+        name: CString,
+    },
+    TcpConnected {
+        pcb: usize,
+    },
+    TcpResponse {
+        pcb: usize,
+    },
+    TcpRemoteClosed {
+        pcb: usize,
+    },
 }
 
 impl Event {
@@ -182,12 +192,15 @@ impl World {
     fn current_ma(&self) -> f64 {
         let m = &self.model;
         let mut ma = m.cpu_ma;
+
         if self.radio_on() {
             ma += m.radio_ma;
         }
+
         if !self.pcbs.is_empty() {
             ma += m.http_extra_ma;
         }
+
         ma + self.display_on.iter().filter(|&&on| on).count() as f64 * m.oled_ma
     }
 
@@ -201,7 +214,12 @@ impl World {
     pub fn schedule(&mut self, delay_us: u64, event: Event) {
         let seq = self.next_seq;
         self.next_seq += 1;
-        self.events.push(Scheduled { at: self.now_us + delay_us, seq, event });
+
+        self.events.push(Scheduled {
+            at: self.now_us + delay_us,
+            seq,
+            event,
+        });
     }
 
     /// Drops the pending Wi-Fi connection events (a new attempt, a
@@ -211,7 +229,9 @@ impl World {
     }
 
     pub fn wifi_connection_pending(&self) -> bool {
-        self.events.iter().any(|scheduled| scheduled.event.is_wifi())
+        self.events
+            .iter()
+            .any(|scheduled| scheduled.event.is_wifi())
     }
 
     /// Takes the earliest event due by `target`, moving the clock to it.
@@ -226,6 +246,7 @@ impl World {
 
         let scheduled = self.events.remove(index);
         self.move_clock_to(scheduled.at);
+
         Some(scheduled.event)
     }
 }
@@ -233,19 +254,25 @@ impl World {
 static WORLD: Mutex<Option<World>> = Mutex::new(None);
 
 fn lock() -> MutexGuard<'static, Option<World>> {
-    WORLD.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    WORLD
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 pub(crate) fn with<R>(f: impl FnOnce(&mut World) -> R) -> R {
     let mut guard = lock();
     let world = guard.get_or_insert_with(|| World::new(Model::default()));
+
     f(world)
 }
 
 /// Starts over with a fresh world, keeping the base model.
 pub(crate) fn reset() {
     let mut guard = lock();
-    let base_model = guard.as_ref().map_or_else(Model::default, |world| world.base_model.clone());
+    let base_model = guard
+        .as_ref()
+        .map_or_else(Model::default, |world| world.base_model.clone());
+
     *guard = Some(World::new(base_model));
 }
 

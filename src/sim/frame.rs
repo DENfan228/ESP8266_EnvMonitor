@@ -34,12 +34,15 @@ impl Default for Frame {
 impl fmt::Debug for Frame {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f)?;
+
         for y in 0..HEIGHT {
             for x in 0..WIDTH {
                 f.write_str(if self.pixel(x, y) { "#" } else { "." })?;
             }
+
             writeln!(f)?;
         }
+
         Ok(())
     }
 }
@@ -54,11 +57,15 @@ impl DrawTarget for Frame {
     type Color = BinaryColor;
     type Error = Infallible;
 
-    fn draw_iter<I: IntoIterator<Item = Pixel<BinaryColor>>>(&mut self, pixels: I) -> Result<(), Infallible> {
+    fn draw_iter<I: IntoIterator<Item = Pixel<BinaryColor>>>(
+        &mut self,
+        pixels: I,
+    ) -> Result<(), Infallible> {
         for Pixel(point, color) in pixels {
             let (Ok(x), Ok(y)) = (usize::try_from(point.x), usize::try_from(point.y)) else {
                 continue;
             };
+
             if x >= WIDTH || y >= HEIGHT {
                 continue;
             }

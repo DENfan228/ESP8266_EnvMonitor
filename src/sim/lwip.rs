@@ -5,7 +5,10 @@
 use std::ffi::{CStr, CString, c_char, c_void};
 
 use super::world::{self, Event, Pcb, SERVER_IP};
-use crate::platform::ffi::{DnsFoundFn, ERR_INPROGRESS, ERR_OK, Err, IpAddr, Pbuf, TcpConnectedFn, TcpErrFn, TcpPcb, TcpRecvFn};
+use crate::platform::ffi::{
+    DnsFoundFn, ERR_INPROGRESS, ERR_OK, Err, IpAddr, Pbuf, TcpConnectedFn, TcpErrFn, TcpPcb,
+    TcpRecvFn,
+};
 
 const ERR_RTE: Err = -4;
 const ERR_ABRT: Err = -13;
@@ -44,8 +47,13 @@ fn request_url(request: &[u8]) -> String {
     let text = String::from_utf8_lossy(request);
     let mut lines = text.split("\r\n");
 
-    let path = lines.next().and_then(|line| line.split(' ').nth(1)).unwrap_or("");
-    let host = lines.find_map(|line| line.strip_prefix("Host: ")).unwrap_or("");
+    let path = lines
+        .next()
+        .and_then(|line| line.split(' ').nth(1))
+        .unwrap_or("");
+    let host = lines
+        .find_map(|line| line.strip_prefix("Host: "))
+        .unwrap_or("");
 
     format!("http://{host}{path}")
 }
@@ -66,7 +74,14 @@ pub unsafe extern "C" fn dns_gethostbyname(
             return ERR_RTE;
         }
         let delay = w.model.dns_us;
-        w.schedule(delay, Event::DnsFound { found, arg: arg as usize, name });
+        w.schedule(
+            delay,
+            Event::DnsFound {
+                found,
+                arg: arg as usize,
+                name,
+            },
+        );
         ERR_INPROGRESS
     })
 }
@@ -87,6 +102,7 @@ fn pcb_key(pcb: *mut TcpPcb) -> usize {
 pub extern "C" fn tcp_new() -> *mut TcpPcb {
     let pcb = Box::into_raw(Box::new(0u8)).cast::<TcpPcb>();
     world::with(|w| w.pcbs.insert(pcb_key(pcb), Pcb::default()));
+
     pcb
 }
 
@@ -114,22 +130,35 @@ pub extern "C" fn tcp_err(pcb: *mut TcpPcb, err: Option<TcpErrFn>) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn tcp_connect(pcb: *mut TcpPcb, _addr: *const IpAddr, _port: u16, connected: TcpConnectedFn) -> Err {
+pub extern "C" fn tcp_connect(
+    pcb: *mut TcpPcb,
+    _addr: *const IpAddr,
+    _port: u16,
+    connected: TcpConnectedFn,
+) -> Err {
     world::with(|w| {
         if !w.connected {
             return ERR_RTE;
         }
+
         if let Some(p) = w.pcbs.get_mut(&pcb_key(pcb)) {
             p.connected = Some(connected);
         }
+
         let delay = w.model.tcp_connect_us;
         w.schedule(delay, Event::TcpConnected { pcb: pcb_key(pcb) });
+
         ERR_OK
     })
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tcp_write(pcb: *mut TcpPcb, data: *const c_void, len: u16, _flags: u8) -> Err {
+pub unsafe extern "C" fn tcp_write(
+    pcb: *mut TcpPcb,
+    data: *const c_void,
+    len: u16,
+    _flags: u8,
+) -> Err {
     let bytes = unsafe { std::slice::from_raw_parts(data.cast::<u8>(), usize::from(len)) };
     with_pcb(pcb, |p| p.request.extend_from_slice(bytes));
     ERR_OK
@@ -142,6 +171,7 @@ pub extern "C" fn tcp_output(pcb: *mut TcpPcb) -> Err {
         let Some(p) = w.pcbs.get_mut(&pcb_key(pcb)) else {
             return;
         };
+
         if p.responded || !p.request.windows(4).any(|window| window == b"\r\n\r\n") {
             return;
         }
@@ -150,6 +180,7 @@ pub extern "C" fn tcp_output(pcb: *mut TcpPcb) -> Err {
         let url = request_url(&p.request);
         w.http_requests += 1;
         w.last_url = url;
+
         let delay = w.model.http_us;
         w.schedule(delay, Event::TcpResponse { pcb: pcb_key(pcb) });
     });
@@ -161,9 +192,11 @@ pub extern "C" fn tcp_recved(_pcb: *mut TcpPcb, _len: u16) {}
 
 fn free_pcb(pcb: *mut TcpPcb) -> Option<Pcb> {
     let removed = world::with(|w| w.pcbs.remove(&pcb_key(pcb)));
+
     if removed.is_some() {
         drop(unsafe { Box::from_raw(pcb.cast::<u8>()) });
     }
+
     removed
 }
 
@@ -176,14 +209,24 @@ pub extern "C" fn tcp_close(pcb: *mut TcpPcb) -> Err {
 /// Like lwIP, reports ERR_ABRT to the error callback if one is still set.
 #[unsafe(no_mangle)]
 pub extern "C" fn tcp_abort(pcb: *mut TcpPcb) {
-    if let Some(Pcb { err: Some(err), arg, .. }) = free_pcb(pcb) {
+    if let Some(Pcb {
+        err: Some(err),
+        arg,
+        ..
+    }) = free_pcb(pcb)
+    {
         unsafe { err(arg as *mut c_void, ERR_ABRT) };
     }
 }
 
 /// Calls the connection's callback, if the connection still exists.
 pub(super) fn tcp_connected(pcb: usize) {
-    let callback = world::with(|w| w.pcbs.get(&pcb).and_then(|p| p.connected.map(|f| (f, p.arg))));
+    let callback = world::with(|w| {
+        w.pcbs
+            .get(&pcb)
+            .and_then(|p| p.connected.map(|f| (f, p.arg)))
+    });
+
     if let Some((connected, arg)) = callback {
         unsafe { connected(arg as *mut c_void, pcb as *mut TcpPcb, ERR_OK) };
     }
@@ -209,7 +252,12 @@ pub unsafe extern "C" fn pbuf_free(p: *mut Pbuf) -> u8 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pbuf_copy_partial(p: *const Pbuf, data: *mut c_void, len: u16, offset: u16) -> u16 {
+pub unsafe extern "C" fn pbuf_copy_partial(
+    p: *const Pbuf,
+    data: *mut c_void,
+    len: u16,
+    offset: u16,
+) -> u16 {
     let source = unsafe { &(*p.cast::<SimPbuf>()).data };
     let start = usize::from(offset).min(source.len());
     let count = (source.len() - start).min(usize::from(len));

@@ -35,7 +35,11 @@ unsafe extern "C" fn on_event(event: *mut ffi::SystemEvent) {
     match event.event {
         ffi::EVENT_STAMODE_CONNECTED => {
             let info = unsafe { event.info.connected };
-            let ap = AccessPoint { channel: info.channel, bssid: info.bssid };
+            let ap = AccessPoint {
+                channel: info.channel,
+                bssid: info.bssid,
+            };
+
             critical_section::with(|cs| CONNECTED_TO.borrow(cs).set(Some(ap)));
         }
         ffi::EVENT_STAMODE_DISCONNECTED => {
@@ -68,11 +72,17 @@ pub async fn begin(ssid: &str, password: &str, ap: Option<AccessPoint>) -> bool 
         bssid: [0; 6],
         threshold: ffi::FastScanThreshold {
             rssi: -127,
-            authmode: if password.is_empty() { ffi::AUTH_OPEN } else { ffi::AUTH_WPA_PSK },
+            authmode: if password.is_empty() {
+                ffi::AUTH_OPEN
+            } else {
+                ffi::AUTH_WPA_PSK
+            },
         },
     };
+
     config.ssid[..ssid.len()].copy_from_slice(ssid.as_bytes());
     config.password[..password.len()].copy_from_slice(password.as_bytes());
+
     if let Some(ap) = ap {
         config.bssid_set = 1;
         config.bssid = ap.bssid;
@@ -108,6 +118,7 @@ async fn station_mode() -> bool {
         if ffi::wifi_get_opmode() == ffi::STATION_MODE {
             return true;
         }
+
         if !ffi::wifi_set_opmode_current(ffi::STATION_MODE) {
             return false;
         }
@@ -118,6 +129,7 @@ async fn station_mode() -> bool {
         if Instant::now() >= deadline {
             return false;
         }
+
         Timer::after_millis(10).await;
     }
 
@@ -138,6 +150,7 @@ pub fn connected_to() -> Option<AccessPoint> {
 pub fn disconnect(radio_off: bool) {
     unsafe {
         ffi::wifi_station_disconnect();
+
         if radio_off {
             ffi::wifi_set_opmode_current(ffi::NULL_MODE);
         }
