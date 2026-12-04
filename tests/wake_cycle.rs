@@ -6,7 +6,7 @@ mod common;
 use common::*;
 use envmonitor::drivers::Display;
 use envmonitor::app::wifi_cache::WifiCache;
-use envmonitor::config::SLEEP_US;
+use envmonitor::config::{DISPLAYS_OFF_DURING_SLEEP, SLEEP_US};
 
 fn cached_channel() -> Option<u8> {
     WifiCache::load().map(|cache| cache.channel)
@@ -109,24 +109,31 @@ fn radio_is_off_before_sleeping() {
     assert!(!radio_on());
 }
 
+/// Whether the OLEDs should be lit during deep sleep, per the build option.
+fn lit_during_sleep() -> bool {
+    !DISPLAYS_OFF_DURING_SLEEP
+}
+
 #[test]
-fn displays_are_off_while_sleeping() {
+fn displays_during_sleep_follow_the_setting() {
     let _sim = sim();
 
     run_wake_cycle();
 
-    assert!(!display_on(Display::Temperature) && !display_on(Display::Humidity));
+    assert_eq!(display_on(Display::Temperature), lit_during_sleep());
+    assert_eq!(display_on(Display::Humidity), lit_during_sleep());
     assert_shows(Display::Temperature, "T: 21.5 C"); // still in display memory
 }
 
 #[test]
-fn displays_are_off_while_sleeping_even_without_network() {
+fn displays_during_sleep_follow_the_setting_even_without_network() {
     let _sim = sim();
     no_access_point();
 
     run_wake_cycle();
 
-    assert!(!display_on(Display::Temperature) && !display_on(Display::Humidity));
+    assert_eq!(display_on(Display::Temperature), lit_during_sleep());
+    assert_eq!(display_on(Display::Humidity), lit_during_sleep());
 }
 
 #[test]

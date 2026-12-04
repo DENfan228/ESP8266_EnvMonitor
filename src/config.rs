@@ -14,5 +14,6 @@ pub const SLEEP_US: u64 = 30_000_000;
 pub const WIFI_TIMEOUT: Duration = Duration::from_secs(10);
 /// Turn the OLEDs off (power-save mode) while the ESP sleeps. Lit, they keep
 /// drawing current through deep sleep; off, the reading is only visible while
-/// the device is awake.
-pub const DISPLAYS_OFF_DURING_SLEEP: bool = true;
+/// the device is awake. On unless built with the `displays-on-during-sleep`
+/// feature (`make DISPLAYS_ON_DURING_SLEEP=1`).
+pub const DISPLAYS_OFF_DURING_SLEEP: bool = !cfg!(feature = "displays-on-during-sleep");

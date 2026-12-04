@@ -19,12 +19,18 @@ pub const D7: u8 = 13;
 mod platform {
     use crate::platform::ffi;
 
-    pub fn set_open_drain(pin: u8) {
-        unsafe { ffi::pinMode(pin, ffi::OUTPUT_OPEN_DRAIN) }
+    /// Lets go of the line, with the pin's internal pull-up on.
+    pub fn release(pin: u8) {
+        unsafe { ffi::pinMode(pin, ffi::INPUT_PULLUP) }
     }
 
-    pub fn write(pin: u8, high: bool) {
-        unsafe { ffi::digitalWrite(pin, high as u8) }
+    /// Pulls the line low. The latch is set low before the output turns on,
+    /// so the pin never drives the line high.
+    pub fn pull_low(pin: u8) {
+        unsafe {
+            ffi::digitalWrite(pin, ffi::LOW);
+            ffi::pinMode(pin, ffi::OUTPUT);
+        }
     }
 
     pub fn read(pin: u8) -> bool {
@@ -39,13 +45,18 @@ mod platform {
 /// An open-drain pin: driving it high releases the line to its pull-up, so
 /// both the MCU and the device can pull it low, and reading returns the
 /// actual line level.
+///
+/// Like the original firmware's libraries (Adafruit DHT, U8g2's software
+/// I²C), it switches between an input with the internal pull-up (high) and
+/// an output driving low, rather than using the `OUTPUT_OPEN_DRAIN` mode,
+/// which turns the internal pull-up off. So modules without pull-up
+/// resistors keep working as they did with the original firmware.
 pub struct Pin(u8);
 
 impl Pin {
-    /// Configures the pin as open-drain and releases the line.
+    /// Configures the pin and releases the line.
     pub fn open_drain(pin: u8) -> Self {
-        platform::set_open_drain(pin);
-        platform::write(pin, true);
+        platform::release(pin);
 
         Self(pin)
     }
@@ -57,12 +68,12 @@ impl ErrorType for Pin {
 
 impl OutputPin for Pin {
     fn set_low(&mut self) -> Result<(), Infallible> {
-        platform::write(self.0, false);
+        platform::pull_low(self.0);
         Ok(())
     }
 
     fn set_high(&mut self) -> Result<(), Infallible> {
-        platform::write(self.0, true);
+        platform::release(self.0);
         Ok(())
     }
 }

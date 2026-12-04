@@ -61,3 +61,26 @@ fn read_takes_about_as_long_as_the_real_protocol() {
     let ms = elapsed_ms() - start;
     assert!((4..=7).contains(&ms), "read took {ms} ms");
 }
+
+#[test]
+fn reads_with_only_the_internal_pull_up() {
+    // The original firmware's DHT library used the internal pull-up, so a
+    // sensor without a pull-up resistor worked; it has to keep working.
+    let _sim = sim();
+    no_external_pullups();
+    sensor(21.5, 48.2);
+
+    let (t, h) = read();
+
+    assert_eq!(t, 21.5);
+    assert!((h - 48.2).abs() < 0.01, "humidity {h}");
+}
+
+#[test]
+fn data_line_is_never_driven_high() {
+    let _sim = sim();
+
+    read();
+
+    assert_eq!(drive_conflicts(), 0);
+}

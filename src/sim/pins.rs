@@ -8,10 +8,43 @@ use super::dht22::Dht22Model;
 use super::frame::Frame;
 use super::ssd1306::I2cBus;
 use crate::drivers::gpio::{D1, D2, D5, D6, D7};
+use crate::platform::ffi::{INPUT_PULLUP, OUTPUT};
+
+// The pin modes the firmware doesn't use (Arduino.h).
+const INPUT: u8 = 0x00;
+const OUTPUT_OPEN_DRAIN: u8 = 0x03;
+
+/// One GPIO pin: its mode (`pinMode`) and output latch (`digitalWrite`).
+#[derive(Clone, Copy)]
+struct Gpio {
+    mode: u8,
+    latch_high: bool,
+}
+
+impl Gpio {
+    /// Whether the pin pulls its line low.
+    fn driven_low(self) -> bool {
+        is_output(self.mode) && !self.latch_high
+    }
+
+    /// Whether the pin drives its line high, which shorts it whenever a device
+    /// pulls it low (open-drain lines must only ever be released).
+    fn driven_high(self) -> bool {
+        self.mode == OUTPUT && self.latch_high
+    }
+}
+
+fn is_output(mode: u8) -> bool {
+    mode == OUTPUT || mode == OUTPUT_OPEN_DRAIN
+}
 
 struct Board {
-    // Pins the firmware currently drives low (open drain: high = released).
-    driven_low: [bool; 17],
+    gpio: [Gpio; 17],
+    // Whether the modules have pull-up resistors on their lines. Without them,
+    // a released line only goes high if the pin's internal pull-up is on.
+    external_pullups: bool,
+    // How many times the firmware drove an open-drain line high.
+    drive_conflicts: u32,
     dht: Dht22Model,
     // (SCL, SDA, bus) for the temperature and the humidity display.
     buses: [(u8, u8, I2cBus); 2],
@@ -20,9 +53,44 @@ struct Board {
 impl Board {
     fn new() -> Self {
         Self {
-            driven_low: [false; 17],
+            // After reset the pins are inputs without pull-ups.
+            gpio: [Gpio {
+                mode: INPUT,
+                latch_high: false,
+            }; 17],
+            external_pullups: true,
+            drive_conflicts: 0,
             dht: Dht22Model::default(),
             buses: [(D7, D5, I2cBus::new(0)), (D2, D1, I2cBus::new(1))],
+        }
+    }
+
+    /// The level the MCU puts on a line: low if it drives it low, high if it
+    /// releases it and something pulls it up, low (floating) otherwise.
+    fn level(&self, pin: u8) -> bool {
+        let gpio = self.gpio[pin as usize];
+
+        !gpio.driven_low()
+            && (self.external_pullups || gpio.mode == INPUT_PULLUP || gpio.driven_high())
+    }
+
+    /// Tells the device on `pin` about a change of the pin's mode or latch.
+    fn update(&mut self, pin: u8) {
+        if self.gpio[pin as usize].driven_high() {
+            self.drive_conflicts += 1;
+        }
+
+        if pin == D6 {
+            let low = !self.level(pin);
+            self.dht.drive(low);
+        }
+
+        for index in 0..self.buses.len() {
+            let (scl, sda, _) = self.buses[index];
+            if pin == scl || pin == sda {
+                let (scl_high, sda_high) = (self.level(scl), self.level(sda));
+                self.buses[index].2.drive(scl_high, sda_high);
+            }
         }
     }
 }
@@ -50,27 +118,34 @@ pub(super) fn display_frame(display: usize) -> Frame {
         .clone()
 }
 
-/// All pins act as open drain, which is how the firmware configures them.
+pub(super) fn set_external_pullups(present: bool) {
+    let mut guard = board();
+    let board = guard.as_mut().unwrap();
+    board.external_pullups = present;
+
+    for pin in [D6, D7, D5, D2, D1] {
+        board.update(pin);
+    }
+}
+
+pub(super) fn drive_conflicts() -> u32 {
+    board().as_ref().unwrap().drive_conflicts
+}
+
 #[unsafe(no_mangle)]
-pub extern "C" fn pinMode(_pin: u8, _mode: u8) {}
+pub extern "C" fn pinMode(pin: u8, mode: u8) {
+    let mut guard = board();
+    let board = guard.as_mut().unwrap();
+    board.gpio[pin as usize].mode = mode;
+    board.update(pin);
+}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn digitalWrite(pin: u8, value: u8) {
-    let high = value != 0;
     let mut guard = board();
     let board = guard.as_mut().unwrap();
-    board.driven_low[pin as usize] = !high;
-
-    if pin == D6 {
-        board.dht.drive(!high);
-    }
-
-    let driven_low = board.driven_low;
-    for (scl, sda, bus) in &mut board.buses {
-        if pin == *scl || pin == *sda {
-            bus.drive(!driven_low[*scl as usize], !driven_low[*sda as usize]);
-        }
-    }
+    board.gpio[pin as usize].latch_high = value != 0;
+    board.update(pin);
 }
 
 #[unsafe(no_mangle)]
@@ -83,7 +158,7 @@ fn line_high(pin: u8) -> bool {
     let board = guard.as_ref().unwrap();
 
     if pin == D6 {
-        return !board.driven_low[pin as usize] && board.dht.line_high();
+        return board.level(pin) && board.dht.line_high();
     }
 
     for (scl, sda, bus) in &board.buses {
@@ -96,5 +171,5 @@ fn line_high(pin: u8) -> bool {
         }
     }
 
-    !board.driven_low[pin as usize]
+    board.level(pin)
 }

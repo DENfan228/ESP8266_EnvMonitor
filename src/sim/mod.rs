@@ -147,6 +147,13 @@ pub fn set_http_status(status: u16) {
     world::with(|w| w.http_status = status);
 }
 
+/// Whether the DHT22 and OLED modules have pull-up resistors on their lines
+/// (default: yes, as most modules do). Without them only the ESP8266's
+/// internal pull-ups can pull a released line high.
+pub fn set_external_pullups(present: bool) {
+    pins::set_external_pullups(present);
+}
+
 /// Echo the firmware's serial output to stdout.
 pub fn set_serial_echo(echo: bool) {
     world::with(|w| w.serial_echo = echo);
@@ -220,6 +227,13 @@ pub fn open_connections() -> usize {
 /// Everything the firmware wrote to the serial port since the last reset.
 pub fn serial_output() -> String {
     world::with(|w| w.serial.clone())
+}
+
+/// How many times the firmware drove an open-drain line (DHT22 data, I²C)
+/// high instead of releasing it. On the board that shorts the line whenever
+/// the device pulls it low.
+pub fn drive_conflicts() -> u32 {
+    pins::drive_conflicts()
 }
 
 /// What a display's controller currently holds in its memory.

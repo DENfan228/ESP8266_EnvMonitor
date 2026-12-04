@@ -126,3 +126,25 @@ fn shown_text_actually_lights_pixels() {
     let lit = (0..32).flat_map(|y| (0..128).map(move |x| (x, y))).filter(|&(x, y)| frame.pixel(x, y)).count();
     assert!(lit > 100, "only {lit} pixels lit:{frame:?}");
 }
+
+#[test]
+fn displays_work_with_only_the_internal_pull_ups() {
+    // The original firmware's U8g2 software I²C used the internal pull-ups,
+    // so modules without pull-up resistors worked; they have to keep working.
+    let _sim = sim();
+    no_external_pullups();
+
+    show_reading(&mut Displays::new(), 21.5, 48.2);
+
+    assert_shows(Display::Temperature, "T: 21.5 C");
+    assert_shows(Display::Humidity, "H: 48.2 %");
+}
+
+#[test]
+fn i2c_lines_are_never_driven_high() {
+    let _sim = sim();
+
+    show_reading(&mut Displays::new(), 21.5, 48.2);
+
+    assert_eq!(drive_conflicts(), 0);
+}

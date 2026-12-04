@@ -40,6 +40,12 @@ pub fn sensor(temperature: f32, humidity: f32) {
     sim::set_sensor(temperature, humidity);
 }
 
+/// Modules without pull-up resistors: only the ESP8266's internal pull-ups
+/// hold the lines high.
+pub fn no_external_pullups() {
+    sim::set_external_pullups(false);
+}
+
 pub fn http_status(status: u16) {
     sim::set_http_status(status);
 }
@@ -73,6 +79,11 @@ pub fn wifi_begin_count() -> u32 {
 /// Channel set for the last connection attempt (0 = full scan).
 pub fn last_begin_channel() -> i32 {
     i32::from(sim::last_begin_channel())
+}
+
+/// How many times the firmware drove an open-drain line high.
+pub fn drive_conflicts() -> u32 {
+    sim::drive_conflicts()
 }
 
 pub fn radio_on() -> bool {

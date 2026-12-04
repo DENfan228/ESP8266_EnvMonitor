@@ -33,7 +33,9 @@ unsafe extern "C" {
     pub fn esp_suspend();
 }
 
-pub const OUTPUT_OPEN_DRAIN: u8 = 0x03;
+pub const OUTPUT: u8 = 0x01;
+pub const INPUT_PULLUP: u8 = 0x02;
+pub const LOW: u8 = 0;
 pub const UART0: c_int = 0;
 pub const UART_8N1: c_int = 0x1c;
 pub const UART_TX_ONLY: c_int = 2;

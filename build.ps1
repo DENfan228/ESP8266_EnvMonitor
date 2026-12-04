@@ -2,14 +2,22 @@
 # library, repacks it for the Arduino linker script, then PlatformIO compiles
 # the Arduino core and links everything (see platformio.ini).
 #
-# Usage: .\build.ps1 [build|upload|monitor|test|clean]
+# Usage: .\build.ps1 [build|upload|monitor|test|legacy|legacy-upload|clean] [-DisplaysOnDuringSleep] [-U8g2Fonts]
+#
+# Build options (features in Cargo.toml):
+#   -DisplaysOnDuringSleep  keep the OLEDs lit through deep sleep
+#   -U8g2Fonts              use the original firmware's U8g2 fonts
 #
 # The simulator benchmark (make bench) needs a POSIX shell, git and a C++
 # compiler for the original firmware; on Windows run it from WSL or Git Bash.
 
 param(
-    [ValidateSet("build", "upload", "monitor", "test", "clean")]
-    [string]$Task = "build"
+    [ValidateSet("build", "upload", "monitor", "test", "legacy", "legacy-upload", "clean")]
+    [string]$Task = "build",
+
+    [switch]$DisplaysOnDuringSleep,
+
+    [switch]$U8g2Fonts
 )
 
 $ErrorActionPreference = "Stop"
@@ -22,6 +30,10 @@ $PioSrc = Join-Path $PSScriptRoot "target/pio"
 $XtensaBin = Join-Path $HOME ".platformio/packages/toolchain-xtensa/bin"
 $ExeSuffix = if ($IsWindows -or $env:OS -eq "Windows_NT") { ".exe" } else { "" }
 $XtensaAr = Join-Path $XtensaBin "xtensa-lx106-elf-ar$ExeSuffix"
+$FeatureList = @()
+if ($DisplaysOnDuringSleep) { $FeatureList += "displays-on-during-sleep" }
+if ($U8g2Fonts) { $FeatureList += "u8g2-fonts" }
+$Features = if ($FeatureList) { @("--features", ($FeatureList -join ",")) } else { @() }
 
 function Invoke-Checked([string]$Exe, [string[]]$Arguments) {
     & $Exe @Arguments
@@ -38,7 +50,7 @@ function Build-Rust {
 
     # The ESP8266 has no prebuilt Rust target, so core is built from source
     # for the custom target spec (build-std).
-    Invoke-Checked cargo @("build", "--release", "--lib", "-Z", "build-std=core", "-Z", "json-target-spec", "--target", "$Target.json")
+    Invoke-Checked cargo (@("build", "--release", "--lib") + $Features + @("-Z", "build-std=core", "-Z", "json-target-spec", "--target", "$Target.json"))
 
     # The Arduino linker script places code in flash (irom0) only for *.c.o,
     # *.cpp.o and a few named libraries; everything else goes to the 32 KB
@@ -69,6 +81,9 @@ switch ($Task) {
     "build" { Build-Rust; Invoke-Checked pio @("run") }
     "upload" { Build-Rust; Invoke-Checked pio @("run", "-t", "upload") }
     "monitor" { Invoke-Checked pio @("device", "monitor") }
-    "test" { Invoke-Checked cargo @("+stable", "test") }
+    "test" { Invoke-Checked cargo (@("+stable", "test") + $Features) }
+    # The original C++ firmware in legacy/, a PlatformIO project of its own.
+    "legacy" { Invoke-Checked pio @("run", "-d", "legacy") }
+    "legacy-upload" { Invoke-Checked pio @("run", "-d", "legacy", "-t", "upload") }
     "clean" { Invoke-Checked cargo @("clean"); Invoke-Checked pio @("run", "-t", "clean") }
 }

@@ -21,14 +21,25 @@ embedded-graphics = "0.8"
 embedded-hal = "1"
 heapless = "0.9"
 ssd1306 = "0.10"
+u8g2-fonts = { version = "0.9", optional = true }
 
-# Critical sections mask interrupts on the ESP8266 (src/arduino.rs); on the
+# Critical sections mask interrupts on the ESP8266 (src/platform/sync.rs); on the
 # host, the crate's std implementation is used.
 [target.'cfg(target_os = "none")'.dependencies]
 critical-section = { version = "1.2", features = ["restore-state-u32"] }
 
 [target.'cfg(not(target_os = "none"))'.dependencies]
 critical-section = { version = "1.2", features = ["std"] }
+
+# Build options (see docs/getting-started.md#build-options). `make` and build.ps1
+# turn them on from a variable or switch, e.g. `make DISPLAYS_ON_DURING_SLEEP=1`.
+[features]
+# Keep the OLEDs lit through deep sleep, as the original firmware did, so the
+# last reading stays visible (costs ~5 mA per display the whole time).
+displays-on-during-sleep = []
+# Draw the text with the original firmware's U8g2 fonts (6x10 and logisoso16)
+# instead of embedded-graphics' built-in ones (6x10 and 10x20).
+u8g2-fonts = ["dep:u8g2-fonts"]
 
 # The simulator's benchmark runner (host only; see sim/bench.sh).
 [[bin]]
